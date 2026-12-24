@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>织见 · 服装消费顾问</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar"><div class="brand"><span class="brand-mark">织</span><div><strong>织见</strong><small>FABRIC & CARE ADVISOR</small></div></div><a href="#history" class="history-link">咨询记录 ↓</a></header>
+  <main>
+    <section class="hero"><div class="eyebrow">TEXTILE KNOWLEDGE · PERSONAL CHOICE</div><h1>看懂衣物，<em>穿得更合适。</em></h1><p>上传商品详情或洗护标签，结合你的预算与场景，获取有依据的面料解读和选购建议。</p></section>
+    <section class="workspace">
+      <form class="consult-card" action="/consult" method="post" enctype="multipart/form-data">
+        <div class="section-title"><span class="step">01</span><div><h2>说说你的需求</h2><p>场景、预算、在意的特点，想到什么写什么。</p></div></div>
+        <label class="field-label" for="message">你的问题</label>
+        <textarea id="message" name="message" rows="5" required placeholder="例如：我想找一件夏天通勤穿的衬衫，预算 300 元以内，最好不太难打理。帮我看看图片里的成分和洗护标签。"></textarea>
+        <div class="upload-zone"><label for="image"><span class="upload-icon">＋</span><span><strong>添加商品或标签图片</strong><small>详情页截图、成分标签、洗护标识均可</small></span><span class="upload-action">选择图片</span></label><input id="image" type="file" name="image" accept="image/png,image/jpeg,image/webp,image/gif"><div id="file-name" class="file-name">支持 PNG / JPG / WEBP，单张不超过 8 MB</div></div>
+        <button class="submit" type="submit"><span>开始分析</span><span aria-hidden="true">↗</span></button>
+        <div class="privacy-note">图片仅用于本次分析；识别结果是候选信息，重要内容请核对标签原文。</div>
+      </form>
+      <aside class="side-card"><div class="side-heading"><span class="sparkle">✳</span><h3>它可以帮你</h3></div><ul><li><span>01</span>读懂商品成分与护理信息</li><li><span>02</span>解释面料术语，不确定就说明</li><li><span>03</span>根据预算和场景比较选择</li><li><span>04</span>从本地知识卡片检索参考依据</li></ul><div class="boundary"><strong>先说明边界</strong><p>照片不能证明纤维成分、品质或真实性。图片模糊时，顾问会请你核对，不会把猜测当事实。</p></div><div class="model-badge"><span class="pulse"></span>单一多模态模型 · 本地知识检索</div></aside>
+    </section>
+    {% if error %}<section class="error-card"><strong>这次没有完成</strong><p>{{ error }}</p></section>{% endif %}
+    {% if result %}<section class="result-card" id="result"><div class="result-top"><div><div class="eyebrow">CONSULTATION RESULT</div><h2>分析与建议</h2></div><span class="result-tag">消费参考 · 请核对原标签</span></div>{% if image_name %}<p class="image-ref">本次图片：{{ image_name }}</p>{% endif %}<div class="answer">{{ result }}</div>{% if knowledge %}<div class="evidence"><h3>本次检索依据</h3>{% for item in knowledge %}<article><div class="evidence-title"><strong>{{ item.title }}</strong><span>相似度 {{ "%.3f"|format(item.score) }}</span></div><p>{{ item.text }}</p><small>{{ item.id }} · {{ item.source }}</small></article>{% endfor %}</div>{% else %}<div class="no-evidence">本次未检索到知识卡片；请把专业知识结论视为待核实。</div>{% endif %}{% if products %}<div class="product-grid"><h3>演示商品候选</h3><div class="product-cards">{% for product in products %}<article class="product-card"><div class="product-price">¥{{ product.price }}{% if product.over_budget %}<span class="over-budget">超预算</span>{% else %}<span>预算内</span>{% endif %}</div><strong>{{ product.name }}</strong><p>{{ product.fiber }}</p><small>{{ product.source }}</small></article>{% endfor %}</div></div>{% endif %}</section>{% endif %}
+    <section id="history" class="history-section"><div class="history-heading"><div><div class="eyebrow">RECENT SESSIONS</div><h2>最近的咨询</h2></div><span>保存在这台设备</span></div>{% if history %}<div class="history-list">{% for item in history %}<details class="history-item"><summary><span>{{ item.user_text[:88] }}{% if item.user_text|length > 88 %}…{% endif %}</span><time>{{ item.created_at }}</time></summary><div class="history-answer">{{ item.assistant_text }}</div>{% if item.knowledge %}<div class="history-sources">依据：{% for source in item.knowledge %}{{ source.id }}{% if not loop.last %}、{% endif %}{% endfor %}</div>{% endif %}</details>{% endfor %}</div>{% else %}<p class="empty-history">完成一次咨询后，记录会显示在这里。</p>{% endif %}</section>
+  </main>
+  <footer><span>织见 · 服装商品图文核验与消费顾问</span><span>课程演示项目 · 非检测或购买结论</span></footer>
+  <script src="/static/app.js"></script>
+</body>
+</html>

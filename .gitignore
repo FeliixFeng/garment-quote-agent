@@ -44,7 +44,7 @@ build/
 dist/
 *.tsbuildinfo
 
-# Frontend tooling (only if an optional frontend is introduced later)
+# Frontend tooling
 node_modules/
 web_modules/
 .vite/
