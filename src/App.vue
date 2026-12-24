@@ -1,15 +1,27 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { RouterLink, RouterView, useRoute } from 'vue-router'
 import { Clock3, MessageCircle, SwatchBook } from 'lucide-vue-next'
+import { healthDetail, serviceState, type Health } from './health'
 
 const route = useRoute()
-const health = ref<{ chat?: boolean; embedding?: boolean }>({})
+const health = ref<Health | null>(null)
+const healthFailed = ref(false)
+const chatState = computed(() => serviceState(health.value, 'chat', healthFailed.value))
+const chatLabel = computed(() => ({
+  reachable: '智能顾问已连接',
+  unreachable: '智能顾问暂不可用',
+  unconfigured: '智能顾问未配置',
+  checking: '正在检查服务状态',
+  unknown: '服务状态未知',
+}[chatState.value]))
+const chatDetail = computed(() => healthDetail(health.value, 'chat', healthFailed.value))
 onMounted(async () => {
   try {
     const response = await fetch('/api/health')
-    if (response.ok) health.value = await response.json()
-  } catch { /* status is informative, not required to navigate */ }
+    if (!response.ok) throw new Error('unhealthy')
+    health.value = await response.json()
+  } catch { healthFailed.value = true }
 })
 </script>
 
@@ -21,7 +33,9 @@ onMounted(async () => {
         <span class="brand-copy"><b>织见</b><small>FABRIC, WITH INSIGHT</small></span>
       </RouterLink>
       <div class="topbar-right">
-        <div class="system-status"><span class="status-dot" :class="health.chat ? 'online' : 'checking'"></span>{{ health.chat ? '智能顾问在线' : '顾问连接中' }}</div>
+        <div class="system-status" role="status" :title="chatDetail" :aria-label="`${chatLabel}。${chatDetail}`">
+          <span class="status-dot" :class="chatState === 'reachable' ? 'online' : chatState === 'checking' ? 'checking' : chatState === 'unconfigured' ? 'unknown' : 'offline'"></span>{{ chatLabel }}
+        </div>
         <nav class="main-nav" aria-label="主导航">
           <RouterLink to="/" :class="{ active: route.name === 'consult' }"><MessageCircle :size="16" />开始咨询</RouterLink>
           <RouterLink to="/history" :class="{ active: route.name !== 'consult' }"><Clock3 :size="16" />咨询档案</RouterLink>

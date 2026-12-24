@@ -1,6 +1,11 @@
+from __future__ import annotations
+
+import asyncio
+
 from fastapi.testclient import TestClient
 
 from garment_quote_agent import main
+from garment_quote_agent.services import ModelServiceError
 
 
 def test_home_serves_built_frontend(tmp_path, monkeypatch):
@@ -100,6 +105,89 @@ def test_consult_accepts_test_image_without_persisting_bytes(monkeypatch):
     assert captured["mime_type"] == "image/png"
     assert response.json()["image_name"] == fixture.name
     assert "image" not in response.json()
+
+
+def test_clarification_route_skips_products(monkeypatch):
+    monkeypatch.setattr(main, "initialize", lambda: None)
+    captured = {}
+
+    async def fake_search(db_path, query, limit=3):
+        captured["query"] = query
+        return []
+
+    async def fake_model(text, **kwargs):
+        return "[NEED_INFO]请补充吊牌上的成分标签。"
+
+    monkeypatch.setattr(main, "search_knowledge", fake_search)
+    monkeypatch.setattr(main, "analyze_consultation", fake_model)
+    result = asyncio.run(main.consultation_graph.ainvoke({"message": "这件衣服该怎么洗？"}))
+    assert result["needs_clarification"] is True
+    assert result["answer"] == "请补充吊牌上的成分标签。"
+    assert result["knowledge"] == []
+    assert result.get("products", []) == []
+    assert captured["query"] == "这件衣服该怎么洗？"
+
+
+def test_compare_products_node_uses_budget_without_model(monkeypatch):
+    monkeypatch.setattr(main, "initialize", lambda: None)
+
+    async def fake_search(db_path, query, limit=3):
+        return []
+
+    async def fake_model(text, **kwargs):
+        return "请按预算与成分标签综合比较。"
+
+    monkeypatch.setattr(main, "search_knowledge", fake_search)
+    monkeypatch.setattr(main, "analyze_consultation", fake_model)
+    result = asyncio.run(
+        main.consultation_graph.ainvoke(
+            {"message": "预算不超过230元，想买一件通勤棉衬衫，请推荐商品。"}
+        )
+    )
+    assert result["needs_clarification"] is False
+    assert result["answer"].startswith("请按预算与成分标签综合比较。")
+    assert "不代表真实在售商品" in result["answer"]
+    assert len(result["products"]) == 4
+    assert all(product["source"] == "项目合成商品卡，不代表真实商品" for product in result["products"])
+    flags = {product["id"]: product["over_budget"] for product in result["products"]}
+    assert flags["demo-shirt-cotton"] is False and flags["demo-shirt-blend"] is False
+    assert all(flags[product_id] for product_id in ("demo-shirt-viscose", "demo-shirt-linen"))
+    assert result["products"][0]["match_score"] == 4  # 通勤、棉、衬衫、预算内
+
+
+def test_compare_products_node_skips_popular_but_unrelated_message(monkeypatch):
+    monkeypatch.setattr(main, "initialize", lambda: None)
+
+    async def fake_search(db_path, query, limit=3):
+        return []
+
+    async def fake_model(text, **kwargs):
+        return "通勤穿的棉衬衫请按照吊牌洗护，并留意透气性。"
+
+    monkeypatch.setattr(main, "search_knowledge", fake_search)
+    monkeypatch.setattr(main, "analyze_consultation", fake_model)
+    result = asyncio.run(main.consultation_graph.ainvoke({"message": "通勤穿的棉衬衫怎么洗？"}))
+    assert result["products"] == []
+    assert result["answer"] == "通勤穿的棉衬衫请按照吊牌洗护，并留意透气性。"
+
+
+def test_retrieval_failure_allows_chat_without_fabricated_knowledge(monkeypatch):
+    monkeypatch.setattr(main, "initialize", lambda: None)
+    seen = {}
+
+    async def failing_search(db_path, query, limit=3):
+        raise ModelServiceError("Embedding 请求失败：ConnectError")
+
+    async def fake_model(text, **kwargs):
+        seen["knowledge"] = kwargs["knowledge"]
+        return "请依据标签，拿不准的地方可以补拍。"
+
+    monkeypatch.setattr(main, "search_knowledge", failing_search)
+    monkeypatch.setattr(main, "analyze_consultation", fake_model)
+    result = asyncio.run(main.consultation_graph.ainvoke({"message": "棉衬衫怎么看洗护？"}))
+    assert result["knowledge"] == []
+    assert seen["knowledge"] == []
+    assert result["answer"] == "请依据标签，拿不准的地方可以补拍。"
 
 
 def test_invalid_image_type_is_rejected(monkeypatch):

@@ -8,6 +8,7 @@ import {
   FileImage, Leaf, LoaderCircle, Plus, RotateCcw, ShieldCheck,
   Sparkles, SwatchBook, UploadCloud, X,
 } from 'lucide-vue-next'
+import { healthDetail, serviceState, type Health } from './health'
 
 type Knowledge = { id: string; title: string; text: string; source: string; score?: number }
 type Product = { name: string; price: number; fiber: string; care: string; source: string; over_budget: boolean; tags: string[] }
@@ -27,7 +28,24 @@ const error = ref('')
 const answer = ref('')
 const sources = ref<Knowledge[]>([])
 const products = ref<Product[]>([])
-const health = ref<{ chat?: boolean; embedding?: boolean }>({})
+const health = ref<Health | null>(null)
+const healthFailed = ref(false)
+const embeddingState = computed(() => serviceState(health.value, 'embedding', healthFailed.value))
+const embeddingLabel = computed(() => ({
+  reachable: 'Embedding 服务已连接',
+  unreachable: 'Embedding 服务暂不可用',
+  unconfigured: 'Embedding 服务未配置',
+  checking: '正在检查 Embedding 状态',
+  unknown: 'Embedding 状态未知',
+}[embeddingState.value]))
+const embeddingDetail = computed(() => healthDetail(health.value, 'embedding', healthFailed.value))
+const embeddingHint = computed(() => ({
+  reachable: '项目自编知识卡 · 检索服务可用',
+  unreachable: '知识检索将跳过，仍可尝试基于文字与图片咨询',
+  unconfigured: '请配置 Embedding 地址与模型，当前无法检索知识卡',
+  checking: '仅表示检索服务状态，不代表回答准确率',
+  unknown: '未能获取服务状态；仍可提交咨询，失败时检查后端',
+}[embeddingState.value]))
 const uploadInput = ref<HTMLInputElement | null>(null)
 const answerHtml = computed(() => DOMPurify.sanitize(marked.parse(answer.value) as string))
 const canSubmit = computed(() => message.value.trim().length >= 2 && !busy.value)
@@ -40,8 +58,11 @@ const suggestions = [
 
 onMounted(async () => {
   try {
-    const healthRes = await fetch('/api/health')
-    if (healthRes.ok) health.value = await healthRes.json()
+    try {
+      const healthRes = await fetch('/api/health')
+      if (!healthRes.ok) throw new Error('unhealthy')
+      health.value = await healthRes.json()
+    } catch { healthFailed.value = true }
   } catch { /* the consultation form remains available while status loads */ }
   if (sessionId.value) await loadSession(sessionId.value)
 })
@@ -165,7 +186,8 @@ function startSuggestion(text: string) {
           <div class="guide-top"><span class="guide-icon"><SwatchBook :size="17" /></span><div><div class="eyebrow guide-eyebrow">A MORE INFORMED CHOICE</div><h3>不止看见，<br>更帮你看懂。</h3></div></div>
           <div class="guide-list"><div><span class="guide-index">01</span><span>读懂面料成分与商品信息</span><ArrowRight :size="14" /></div><div><span class="guide-index">02</span><span>解释洗护标识与日常打理</span><ArrowRight :size="14" /></div><div><span class="guide-index">03</span><span>结合预算与场景比较选择</span><ArrowRight :size="14" /></div></div>
           <div class="guide-note"><div class="note-heading"><span class="note-mark">!</span> 诚实，是第一条建议</div><p>照片无法证明纤维成分、品质或真伪。看不清的地方，会明确告诉你待核实，而不是把猜测说成事实。</p></div>
-          <div class="knowledge-status"><span class="status-orbit"><span :class="health.embedding ? 'online' : 'checking'"></span></span><div><strong>{{ health.embedding ? '纺织知识库已连接' : '知识库状态检查中' }}</strong><small>{{ health.embedding ? '本地知识卡片 · 来源可追溯' : '面料常识 · 洗护知识' }}</small></div><span class="status-check"><Check v-if="health.embedding" :size="14" /></span></div>
+          <div class="knowledge-status" role="status" :title="embeddingDetail" :aria-label="`${embeddingLabel}。${embeddingDetail}`"><span class="status-orbit"><span :class="embeddingState === 'reachable' ? 'online' : embeddingState === 'checking' ? 'checking' : embeddingState === 'unconfigured' ? 'unknown' : 'offline'"></span></span><div><strong>{{ embeddingLabel }}</strong><small>{{ embeddingHint }}</small></div><span v-if="embeddingState === 'reachable'" class="status-check"><Check :size="14" /></span></div>
+          <p v-if="healthFailed || embeddingState === 'unreachable' || embeddingState === 'unconfigured'" class="status-detail" role="alert">{{ embeddingDetail }}</p>
           <div class="guide-caption">TEXTILE KNOWLEDGE · PERSONAL CHOICE</div>
         </aside>
       </section>

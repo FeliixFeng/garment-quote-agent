@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any, TypedDict
 
@@ -12,7 +13,7 @@ from pydantic import BaseModel, Field
 from .catalog import compare_demo_products
 from .config import settings
 from .rag import search_knowledge
-from .services import ModelServiceError, analyze_consultation
+from .services import ModelServiceError, analyze_consultation, health_check
 from .storage import (
     create_session,
     delete_session,
@@ -123,16 +124,8 @@ class RenameSessionBody(BaseModel):
 
 
 @app.get("/api/health")
-async def api_health():
-    from .services import embed_texts
-
-    chat_ready = settings.ark_api_key not in {"", "replace-with-your-volcengine-api-key"}
-    try:
-        vectors = await embed_texts(["棉质面料洗护"])
-        embedding_ready = bool(vectors and vectors[0])
-    except ModelServiceError:
-        embedding_ready = False
-    return {"chat": chat_ready, "embedding": embedding_ready}
+async def api_health() -> dict[str, Any]:
+    return await health_check()
 
 
 @app.get("/api/sessions")

@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+import asyncio
+import math
+import time
+from copy import deepcopy
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -72,7 +77,7 @@ async def analyze_consultation(
 
 
 async def embed_texts(texts: list[str]) -> list[list[float]]:
-    """Use the existing Tailscale Ollama service, bypassing ambient proxies."""
+    """Call the configured Ollama embedding service, bypassing ambient proxies."""
     try:
         async with httpx.AsyncClient(timeout=45.0, trust_env=False) as client:
             response = await client.post(
@@ -87,6 +92,16 @@ async def embed_texts(texts: list[str]) -> list[list[float]]:
         dimensions = len(vectors[0])
         if not dimensions or any(len(v) != dimensions for v in vectors):
             raise ModelServiceError("Embedding 向量维度异常")
+        if any(
+            not isinstance(value, (int, float))
+            or isinstance(value, bool)
+            or not math.isfinite(value)
+            for vector in vectors
+            for value in vector
+        ):
+            raise ModelServiceError("Embedding 向量包含非有限数值")
+        if any(not any(value != 0 for value in vector) for vector in vectors):
+            raise ModelServiceError("Embedding 未返回有效向量。")
         return vectors
     except ModelServiceError:
         raise
@@ -94,19 +109,110 @@ async def embed_texts(texts: list[str]) -> list[list[float]]:
         raise ModelServiceError(f"Embedding 请求失败：{type(exc).__name__}") from exc
 
 
-async def health_check() -> dict[str, Any]:
-    result: dict[str, Any] = {"chat": False, "embedding": False}
+HEALTH_TTL_SECONDS = 60.0
+HEALTH_TIMEOUT_SECONDS = 15.0
+_PLACEHOLDER_API_KEYS = {"", "replace-with-your-volcengine-api-key"}
+_health_cache: dict[str, Any] | None = None
+_health_cached_at = 0.0
+_health_inflight: asyncio.Task[dict[str, Any]] | None = None
+
+
+def _reset_health_cache() -> None:
+    """Only for tests; production results expire after HEALTH_TTL_SECONDS."""
+    global _health_cache, _health_cached_at, _health_inflight
+    _health_cache = None
+    _health_cached_at = 0.0
+    _health_inflight = None
+
+
+async def _probe_chat() -> dict[str, Any]:
+    api_key = settings.ark_api_key.strip()
+    if api_key in _PLACEHOLDER_API_KEYS:
+        return {"chat": False, "chat_status": "unconfigured"}
+    result: dict[str, Any] = {
+        "chat": False,
+        "chat_status": "unreachable",
+        "chat_model": settings.ark_model,
+    }
     try:
-        text = await analyze_consultation("请只回复：连接正常")
-        result["chat"] = bool(text.strip())
-        result["chat_model"] = settings.ark_model
+        reply = await asyncio.wait_for(
+            analyze_consultation("请只回复：连接正常"),
+            timeout=HEALTH_TIMEOUT_SECONDS,
+        )
+        if reply.strip() and reply.strip() != "模型未返回文本。":
+            result.update(chat=True, chat_status="reachable")
+        else:
+            result["chat_error"] = "聊天模型返回为空。"
+    except TimeoutError:
+        result["chat_error"] = "聊天模型探测超时。"
     except ModelServiceError as exc:
         result["chat_error"] = str(exc)
+    except Exception as exc:
+        result["chat_error"] = f"聊天模型探测失败：{type(exc).__name__}"
+    return result
+
+
+async def _probe_embedding() -> dict[str, Any]:
+    if not (
+        settings.embedding_base_url.strip() and settings.embedding_model.strip()
+    ):
+        return {"embedding": False, "embedding_status": "unconfigured"}
+    result: dict[str, Any] = {
+        "embedding": False,
+        "embedding_status": "unreachable",
+        "embedding_model": settings.embedding_model,
+    }
     try:
-        vectors = await embed_texts(["棉质面料洗护"])
-        result["embedding"] = len(vectors[0]) > 0
-        result["embedding_dimensions"] = len(vectors[0])
-        result["embedding_model"] = settings.embedding_model
+        vectors = await asyncio.wait_for(
+            embed_texts(["棉质面料洗护"]),
+            timeout=HEALTH_TIMEOUT_SECONDS,
+        )
+        if vectors and vectors[0]:
+            result.update(
+                embedding=True,
+                embedding_status="reachable",
+                embedding_dimensions=len(vectors[0]),
+            )
+        else:
+            result["embedding_error"] = "Embedding 未返回有效向量。"
+    except TimeoutError:
+        result["embedding_error"] = "Embedding 探测超时。"
     except ModelServiceError as exc:
         result["embedding_error"] = str(exc)
+    except Exception as exc:
+        result["embedding_error"] = f"Embedding 探测失败：{type(exc).__name__}"
+    return result
+
+
+async def _probe_health() -> dict[str, Any]:
+    chat, embedding = await asyncio.gather(_probe_chat(), _probe_embedding())
+    return {
+        **chat,
+        **embedding,
+        "checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+
+
+async def _run_health_probe() -> dict[str, Any]:
+    global _health_cache, _health_cached_at
+    result = await _probe_health()
+    _health_cache = result
+    _health_cached_at = time.monotonic()
+    return deepcopy(result)
+
+
+async def health_check() -> dict[str, Any]:
+    """Probe both services once, share concurrent checks and cache the result."""
+    global _health_inflight
+    if _health_cache is not None and time.monotonic() - _health_cached_at < HEALTH_TTL_SECONDS:
+        result = deepcopy(_health_cache)
+        result["cached"] = True
+        return result
+    task = _health_inflight
+    initiated = task is None or task.done()
+    if initiated:
+        task = asyncio.create_task(_run_health_probe())
+        _health_inflight = task
+    result = deepcopy(await asyncio.shield(task))
+    result["cached"] = not initiated
     return result
