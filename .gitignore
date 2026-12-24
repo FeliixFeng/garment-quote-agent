@@ -1,0 +1,61 @@
+# Python / local environments
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+.venv/
+venv/
+env/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# Project configuration and secrets
+.env
+.env.*
+!.env.example
+*.pem
+
+# Runtime databases and files (data/seed remains source-controlled)
+data/runtime/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+*.log
+
+# User uploads, exports, generated artifacts and local scratch data
+data/uploads/
+data/exports/
+build/
+dist/
+*.tsbuildinfo
+
+# Frontend tooling (only if an optional frontend is introduced later)
+node_modules/
+web_modules/
+.vite/
+.parcel-cache/
+
+# Editors and operating systems
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+Desktop.ini
