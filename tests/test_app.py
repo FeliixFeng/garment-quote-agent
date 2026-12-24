@@ -72,6 +72,36 @@ def test_consult_returns_json_and_saves_history(monkeypatch):
     assert history[0]["session_id"] == "session-1"
 
 
+def test_consult_accepts_test_image_without_persisting_bytes(monkeypatch):
+    session = {"id": "image-session", "title": "图片测试"}
+    captured = {}
+    monkeypatch.setattr(main, "create_session", lambda title: session)
+    monkeypatch.setattr(main, "get_session", lambda session_id: session if session_id == session["id"] else None)
+    monkeypatch.setattr(main, "session_messages", lambda session_id: [])
+
+    class FakeGraph:
+        async def ainvoke(self, state, config):
+            captured.update(state)
+            return {"answer": "看到了合成测试卡片。", "knowledge": [], "products": [], "needs_clarification": False}
+
+    monkeypatch.setattr(main, "consultation_graph", FakeGraph())
+    monkeypatch.setattr(main, "save_consultation", lambda *args, **kwargs: 1)
+    fixture = main.PACKAGE_DIR.parents[1] / "data" / "test-fixtures" / "01-readable-composition.png"
+
+    with TestClient(main.app) as client:
+        response = client.post(
+            "/api/consult",
+            data={"message": "请读出图片信息"},
+            files={"image": (fixture.name, fixture.read_bytes(), "image/png")},
+        )
+
+    assert response.status_code == 200
+    assert captured["image"] == fixture.read_bytes()
+    assert captured["mime_type"] == "image/png"
+    assert response.json()["image_name"] == fixture.name
+    assert "image" not in response.json()
+
+
 def test_invalid_image_type_is_rejected(monkeypatch):
     monkeypatch.setattr(main, "initialize", lambda: None)
     with TestClient(main.app) as client:
