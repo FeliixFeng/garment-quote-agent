@@ -171,6 +171,111 @@ def test_compare_products_node_skips_popular_but_unrelated_message(monkeypatch):
     assert result["answer"] == "通勤穿的棉衬衫请按照吊牌洗护，并留意透气性。"
 
 
+def _consult_with_stub_model(monkeypatch, message: str):
+    monkeypatch.setattr(main, "initialize", lambda: None)
+    stub_answer = "这是针对原问题的普通答复。"
+
+    async def fake_search(db_path, query, limit=3):
+        return []
+
+    async def fake_model(text, **kwargs):
+        return stub_answer
+
+    monkeypatch.setattr(main, "search_knowledge", fake_search)
+    monkeypatch.setattr(main, "analyze_consultation", fake_model)
+    return asyncio.run(main.consultation_graph.ainvoke({"message": message}))
+
+
+def test_ordinary_questions_do_not_trigger_products(monkeypatch):
+    ordinary_messages = [
+        "请读出图片里的成分比例和商品类别。",
+        "夏天通勤穿棉质衬衫会不会闷？请给出有依据的选购提醒。",
+        "通勤穿的棉衬衫怎么洗？",
+        "比较一下棉和涤纶哪个透气。",
+        "棉衬衫和涤纶衬衫哪个更透气？",
+        "比较一下棉衬衫和涤纶衬衫的透气性。",
+        "推荐一种适合棉衬衫的洗涤剂。",
+        "推荐一种洗棉衬衫的方法。",
+        "推荐一个衬衫品牌。",
+        "预算300元，推荐一下使用什么软件。",
+        "预算300元，通勤用的耳机哪款好？",
+        "推荐一下怎么洗棉衬衫。",
+        "预算230元，通勤衬衫怎么洗？",
+        "衬衫预算230元，怎么洗？",
+        "棉衬衫最高洗涤温度30度。",
+        "这件衬衫的预算编制表在哪个部门？",
+        "预算表里记录了通勤衬衫的采购数量。",
+    ]
+    for message in ordinary_messages:
+        result = _consult_with_stub_model(monkeypatch, message)
+        assert result["products"] == [], message
+        assert result["answer"] == "这是针对原问题的普通答复。", message
+
+
+def test_negated_recommendation_does_not_trigger_products(monkeypatch):
+    result = _consult_with_stub_model(
+        monkeypatch, "不用给我推荐商品，只告诉我这件棉衬衫怎么洗。"
+    )
+    assert result["products"] == []
+    assert "不代表真实在售商品" not in result["answer"]
+
+
+def test_explicit_product_request_without_budget_is_unrated(monkeypatch):
+    for message in (
+        "想买一件通勤穿的棉衬衫，请推荐商品。",
+        "通勤衬衫想比较棉和混纺，哪款好？",
+        "推荐一件通勤衬衫。",
+        "推荐300元左右的通勤棉衬衫。",
+        "推荐一件好清洗的通勤衬衫。",
+    ):
+        result = _consult_with_stub_model(monkeypatch, message)
+        assert len(result["products"]) == 4, message
+        assert all(product["budget_status"] == "not_provided" for product in result["products"])
+        assert all(product["over_budget"] is False for product in result["products"])
+        assert "合成演示商品" in result["answer"] and "不代表真实在售商品" in result["answer"]
+        assert "未提供预算" in result["answer"]
+        assert "预算内" not in result["answer"] and "超出预算" not in result["answer"]
+
+
+def test_budget_scenario_triggers_without_explicit_recommendation(monkeypatch):
+    for message in (
+        "通勤穿的衬衫，预算不超过230元。",
+        "预算230元，不想买太贵的通勤棉衬衫，请推荐商品。",
+        "不要推荐贵的，只要通勤棉衬衫，预算230元。",
+    ):
+        result = _consult_with_stub_model(monkeypatch, message)
+        assert len(result["products"]) == 4, message
+        statuses = {product["id"]: product["budget_status"] for product in result["products"]}
+        assert statuses["demo-shirt-cotton"] == "within_budget"
+        assert statuses["demo-shirt-blend"] == "within_budget"
+        assert statuses["demo-shirt-viscose"] == "over_budget"
+        assert statuses["demo-shirt-linen"] == "over_budget"
+        assert "预算内" in result["answer"] and "超出预算" in result["answer"]
+        assert "未提供预算" not in result["answer"]
+
+
+def test_recommendation_outside_budget_scene_requires_a_garment_cue():
+    from garment_quote_agent.main import _product_search_request
+
+    assert _product_search_request("帮我推荐一部好看的电影") == (False, None)
+    assert _product_search_request("推荐一个衬衫品牌") == (False, None)
+    assert _product_search_request("推荐一种洗棉衬衫的方法") == (False, None)
+    assert _product_search_request("推荐一下衬衫的搭配") == (False, None)
+    assert _product_search_request("预算300元，推荐一下使用什么软件") == (False, None)
+    assert _product_search_request("帮我推荐一件通勤衬衫") == (True, None)
+    assert _product_search_request("推荐一件好清洗的通勤衬衫") == (True, None)
+    assert _product_search_request("通勤衬衫，预算不超过230元") == (True, 230.0)
+
+
+def test_demo_catalog_marks_all_budget_states():
+    from garment_quote_agent.catalog import compare_demo_products
+
+    assert all(item["budget_status"] == "not_provided" for item in compare_demo_products())
+    within = compare_demo_products(budget=300)
+    assert {item["budget_status"] for item in within} == {"within_budget", "over_budget"}
+    assert all(item["over_budget"] == (item["budget_status"] == "over_budget") for item in within)
+
+
 def test_retrieval_failure_allows_chat_without_fabricated_knowledge(monkeypatch):
     monkeypatch.setattr(main, "initialize", lambda: None)
     seen = {}

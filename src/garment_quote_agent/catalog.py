@@ -26,7 +26,13 @@ def compare_demo_products(
         query_words.append(occasion.casefold())
     ranked = []
     for product in demo_products():
-        over_budget = budget is not None and product["price"] > budget
+        if budget is None:
+            budget_status = "not_provided"
+        elif product["price"] > budget:
+            budget_status = "over_budget"
+        else:
+            budget_status = "within_budget"
+        over_budget = budget_status == "over_budget"
         searchable = " ".join(
             [product["name"], product["fiber"], product["care"], *product["tags"]]
         ).casefold()
@@ -38,6 +44,7 @@ def compare_demo_products(
             {
                 **product,
                 "over_budget": over_budget,
+                "budget_status": budget_status,
                 "matched_keywords": matched,
                 "match_score": score,
             }
