@@ -52,8 +52,8 @@ def test_consult_returns_json_and_saves_history(monkeypatch):
     monkeypatch.setattr(main, "get_session", lambda session_id: sample_session if session_id == "session-1" else None)
     monkeypatch.setattr(main, "session_messages", lambda session_id: [])
 
-    def fake_save(user_text, assistant_text, image_name, knowledge, session_id):
-        history.append({"user_text": user_text, "assistant_text": assistant_text, "knowledge": knowledge, "session_id": session_id})
+    def fake_save(user_text, assistant_text, image_name, knowledge, session_id, products=None):
+        history.append({"user_text": user_text, "assistant_text": assistant_text, "knowledge": knowledge, "session_id": session_id, "products": products})
         return 1
 
     class FakeGraph:
@@ -75,6 +75,33 @@ def test_consult_returns_json_and_saves_history(monkeypatch):
     assert response.json()["session_id"] == "session-1"
     assert history[0]["user_text"] == "帮我看看怎么洗"
     assert history[0]["session_id"] == "session-1"
+    assert history[0]["products"] == []
+
+
+def test_consult_saves_the_same_products_it_returns(monkeypatch):
+    session = {"id": "catalog-session", "title": "对比商品"}
+    returned_catalog = [{"id": "demo-shirt-cotton", "name": "基础棉质衬衫", "price": 199.0, "source": "项目合成商品卡"}]
+    saved = {}
+    monkeypatch.setattr(main, "initialize", lambda: None)
+    monkeypatch.setattr(main, "get_session", lambda session_id: session if session_id == session["id"] else None)
+    monkeypatch.setattr(main, "session_messages", lambda session_id: [])
+
+    class FakeGraph:
+        async def ainvoke(self, state, config):
+            return {"answer": "请对照成分与预算。", "knowledge": [], "products": returned_catalog}
+
+    def capture_save(*args, **kwargs):
+        saved.update(kwargs)
+        return 1
+
+    monkeypatch.setattr(main, "consultation_graph", FakeGraph())
+    monkeypatch.setattr(main, "save_consultation", capture_save)
+    with TestClient(main.app) as client:
+        response = client.post("/api/consult", data={"message": "预算三百元，推荐一件棉衬衫", "session_id": session["id"]})
+
+    assert response.status_code == 200
+    assert response.json()["products"] == returned_catalog
+    assert saved == {"session_id": session["id"], "products": returned_catalog}
 
 
 def test_consult_accepts_test_image_without_persisting_bytes(monkeypatch):

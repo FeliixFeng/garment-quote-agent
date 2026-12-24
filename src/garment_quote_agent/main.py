@@ -309,12 +309,13 @@ async def api_consult(
 
     answer = result["answer"]
     knowledge = result.get("knowledge", [])
-    save_consultation(message, answer, image_name, knowledge, session_id=session_id)
+    products = result.get("products", [])
+    save_consultation(message, answer, image_name, knowledge, session_id=session_id, products=products)
     session = get_session(session_id)
     return {
         "answer": answer,
         "knowledge": knowledge,
-        "products": result.get("products", []),
+        "products": products,
         "image_name": image_name,
         "session_id": session_id,
         "session_title": session["title"] if session else message[:80],

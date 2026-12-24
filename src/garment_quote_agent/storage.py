@@ -19,6 +19,15 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     return db
 
 
+def _json_list(value: str | None) -> list[dict[str, Any]]:
+    """Read an optional JSON list column; old records predate this field."""
+    try:
+        parsed = json.loads(value or "[]")
+    except (TypeError, ValueError):
+        return []
+    return parsed if isinstance(parsed, list) else []
+
+
 def initialize(path: Path | None = None) -> None:
     with connect(path) as db:
         db.execute(
@@ -28,6 +37,7 @@ def initialize(path: Path | None = None) -> None:
                 assistant_text TEXT NOT NULL,
                 image_name TEXT,
                 knowledge_json TEXT NOT NULL DEFAULT '[]',
+                products_json TEXT NOT NULL DEFAULT '[]',
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )"""
         )
@@ -44,6 +54,9 @@ def initialize(path: Path | None = None) -> None:
             db.execute("ALTER TABLE consultations ADD COLUMN session_id TEXT")
         if "turn_index" not in columns:
             db.execute("ALTER TABLE consultations ADD COLUMN turn_index INTEGER NOT NULL DEFAULT 1")
+        if "products_json" not in columns:
+            # Historical answers stay readable with an empty comparison-catalog list.
+            db.execute("ALTER TABLE consultations ADD COLUMN products_json TEXT NOT NULL DEFAULT '[]'")
         # Preserve existing one-shot history by migrating each legacy record into its own session.
         rows = db.execute(
             "SELECT id,user_text FROM consultations WHERE session_id IS NULL ORDER BY id"
@@ -117,7 +130,7 @@ def delete_session(session_id: str) -> bool:
 def session_messages(session_id: str) -> list[dict[str, Any]]:
     with connect() as db:
         rows = db.execute(
-            "SELECT id,user_text,assistant_text,image_name,knowledge_json,created_at,turn_index "
+            "SELECT id,user_text,assistant_text,image_name,knowledge_json,products_json,created_at,turn_index "
             "FROM consultations WHERE session_id = ? ORDER BY id ASC",
             (session_id,),
         ).fetchall()
@@ -127,7 +140,7 @@ def session_messages(session_id: str) -> list[dict[str, Any]]:
             "user_text": row["user_text"],
             "assistant_text": row["assistant_text"],
             "image_name": row["image_name"],
-            "knowledge": json.loads(row["knowledge_json"]),
+            "knowledge": json.loads(row["knowledge_json"]), "products": _json_list(row["products_json"]),
             "created_at": row["created_at"],
             "turn_index": row["turn_index"],
         }
@@ -141,6 +154,7 @@ def save_consultation(
     image_name: str | None,
     knowledge: list[dict[str, Any]],
     session_id: str,
+    products: list[dict[str, Any]] | None = None,
 ) -> int:
     with connect() as db:
         if db.execute("SELECT 1 FROM sessions WHERE id = ?", (session_id,)).fetchone() is None:
@@ -152,9 +166,10 @@ def save_consultation(
             ).fetchone()[0]
         )
         cursor = db.execute(
-            "INSERT INTO consultations(user_text,assistant_text,image_name,knowledge_json,session_id,turn_index) "
-            "VALUES(?,?,?,?,?,?)",
-            (user_text, assistant_text, image_name, json.dumps(knowledge, ensure_ascii=False), session_id, turn_index),
+            "INSERT INTO consultations(user_text,assistant_text,image_name,knowledge_json,products_json,session_id,turn_index) "
+            "VALUES(?,?,?,?,?,?,?)",
+            (user_text, assistant_text, image_name, json.dumps(knowledge, ensure_ascii=False),
+             json.dumps(products or [], ensure_ascii=False), session_id, turn_index),
         )
         db.execute("UPDATE sessions SET updated_at = CURRENT_TIMESTAMP WHERE id = ?", (session_id,))
         return int(cursor.lastrowid)
@@ -163,7 +178,7 @@ def save_consultation(
 def get_consultation(consultation_id: int) -> dict[str, Any] | None:
     with connect() as db:
         row = db.execute(
-            "SELECT id,user_text,assistant_text,image_name,knowledge_json,created_at,session_id,turn_index "
+            "SELECT id,user_text,assistant_text,image_name,knowledge_json,products_json,created_at,session_id,turn_index "
             "FROM consultations WHERE id = ?",
             (consultation_id,),
         ).fetchone()
@@ -171,7 +186,7 @@ def get_consultation(consultation_id: int) -> dict[str, Any] | None:
         return None
     return {
         "id": row["id"], "user_text": row["user_text"], "assistant_text": row["assistant_text"],
-        "image_name": row["image_name"], "knowledge": json.loads(row["knowledge_json"]),
+        "image_name": row["image_name"], "knowledge": json.loads(row["knowledge_json"]), "products": _json_list(row["products_json"]),
         "created_at": row["created_at"], "session_id": row["session_id"], "turn_index": row["turn_index"],
     }
 
@@ -180,13 +195,13 @@ def recent_consultations(limit: int = 12) -> list[dict[str, Any]]:
     limit = max(1, min(int(limit), 100))
     with connect() as db:
         rows = db.execute(
-            "SELECT id,user_text,assistant_text,image_name,knowledge_json,created_at,session_id,turn_index "
+            "SELECT id,user_text,assistant_text,image_name,knowledge_json,products_json,created_at,session_id,turn_index "
             "FROM consultations ORDER BY id DESC LIMIT ?", (limit,),
         ).fetchall()
     return [
         {
             "id": row["id"], "user_text": row["user_text"], "assistant_text": row["assistant_text"],
-            "image_name": row["image_name"], "knowledge": json.loads(row["knowledge_json"]),
+            "image_name": row["image_name"], "knowledge": json.loads(row["knowledge_json"]), "products": _json_list(row["products_json"]),
             "created_at": row["created_at"], "session_id": row["session_id"], "turn_index": row["turn_index"],
         }
         for row in rows

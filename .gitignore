@@ -38,6 +38,7 @@ data/runtime/
 *.log
 
 # User uploads, exports, generated artifacts and local scratch data
+.ui-preview/
 data/uploads/
 data/exports/
 build/

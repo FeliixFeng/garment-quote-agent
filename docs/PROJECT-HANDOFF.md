@@ -1,6 +1,6 @@
 # 项目交接与维护说明
 
-> 最后整理：2026-12-24。面向后续维护者。当前是消费端图文咨询原型；[README](../README.md) 描述用户操作与边界，[真实验收报告](ACCEPTANCE-2026-12-24.md) 保留实际测试证据，[修复验证记录](FIX-VERIFICATION-2026-12-24.md) 记录验收后对误触发与三态预算的定向修复。不要把早期计划当成已实现能力。
+> 最后整理：2026-12-24。面向后续维护者。当前是消费端图文咨询原型；[README](../README.md) 描述用户操作与边界，[真实验收报告](ACCEPTANCE-2026-12-24.md) 保留实际测试证据，[修复验证记录](FIX-VERIFICATION-2026-12-24.md) 记录验收后对误触发与三态预算的定向修复，[对话界面验收](UI-VERIFICATION-2026-12-24.md) 记录逐轮对话工作台的构建、测试、截图和未测范围。不要把早期计划当成已实现能力。
 
 ## 1. 当前状态与业务范围
 
@@ -10,13 +10,14 @@
 
 ## 2. 结构与数据流
 
-- `src/ChatPage.vue`、`src/HistoryPage.vue`：Vue 页面及交互；`src/App.vue`、`src/router.ts`、`src/main.ts`、`src/style.css` 为外壳、路由和样式。
+- `src/ChatPage.vue`、`src/HistoryPage.vue`：Vue 页面及交互；`src/App.vue`、`src/router.ts`、`src/main.ts`、`src/style.css` 为外壳、路由和样式。`ChatPage` 用 `chat-workspace.css` 将首页标题压为紧凑页头、固定输入区并将滚动限制在对话区；`HistoryPage` 保持原样式，不改为逐轮工作台。
+- `src/ConversationTurn.vue` / `citations.ts` / `models.ts`：每轮问答独立渲染；Markdown 经 DOMPurify 清理后插入已转义的引用上标。将模型 `[citation:…]` 与旧记录的本轮裸卡号转换为首次出现顺序编号，重复引用沿用同号；未知本轮来源保留编号并提示缺失。每轮 `knowledge` 仅放回答下默认关闭的 `<details>`，无命中保留空说明；商品卡显示 `预算内／超出预算／未提供预算上限`。引用格式由模型输出决定，不验证实际语义。测试在 `tests/frontend/citations.test.ts`，用 `npm run test:frontend` 运行；没有独立 Vue 组件测试库。
 - `src/health.ts`：服务状态到前端标签/错误/时间的映射，不发起网络请求；`/api/health` 返回 `chat`/`embedding` 兼容布尔值及分别的状态、模型与错误。
 - `src/garment_quote_agent/main.py`：FastAPI 路由、图片验证、LangGraph 组装与静态托管。构建产物目录 `static/dist`，FastAPI `/assets` 暴露构建资源，其余非 API 页面回退 index；产物由构建生成且不入 Git。
 - `services.py`：OpenAI 兼容聊天请求，最多带最近 8 条历史消息，用户消息中可附检索卡与当前图像。图像 base64 编码传入当次调用，不写数据库。健康探测聊天与 Embedding 分别可在超时内返回失败；当前最多 15 秒、缓存 60 秒、并发共享同一探测任务。`embed_texts` 拒绝数量维度异常、非有限或全零向量。
 - `rag.py` / `knowledge.py`：知识表为空时首次检索用种子 `data/knowledge.json` 的标题和正文生成 Embedding 并替换全表（12 张）；查询文字向量化，在 SQLite 加载全部向量并做余弦 Top 3。当前按整个知识表字符串存 JSON 向量，不建 ANN 索引、reranker 或独立向量数据库，不记录向量模型版本到表内；换模型时需重建/清空该表并避免混入不同维度。当前只在接口可用时灌入；没有独立增量迁移工具。
 - `catalog.py` + `data/products.json`：4 个合成衬衫商品和固定词表/预算规则。`compare_products_node` 调用 `_product_search_request` 做有限词法门控，不是通用意图分类器，不做图片匹配；普通材质/洗护/渠道问答不触发合成推荐，T1/T4 这类误触发已用定向回归测试覆盖。无预算 `None` 时输出 `budget_status="not_provided"`，`over_budget=false` 仅为兼容字段，答复与商品卡明确说“未提供预算上限”。
-- `storage.py`：SQLite 标准库，初始化和旧记录迁移、会话、咨询和档案读取。一轮保存文字、答题、文件名和知识卡 JSON，不保存图像二进制或 LangGraph 的独立检查点数据库。删除会话级联对应咨询。消息历史来自本库，逐轮拼接，并无独立会话状态机。
+- `storage.py`：SQLite 标准库，初始化和旧记录迁移、会话、咨询和档案读取。一轮保存文字、答题、文件名、知识卡 JSON 和 `products_json`（筛选结果空时 `[]`；旧库自动新增该列，旧记录默认空列表），不保存图像二进制或 LangGraph 的独立检查点数据库。删除会话级联对应咨询。消息历史来自本库，逐轮拼接，并无独立会话状态机。`GET /api/sessions/{id}` 每轮同时返回 `knowledge` 与 `products` 供前端还原。注意 `HistoryPage.vue` 的原样式与结构未改，仍主要展示问答；逐轮商品卡展示是在咨询页及刷新会话时。
 - `tests/`：mock 聊天/embedding 的 API、工作流、状态探测、检索向量和存储测试；`data/test-fixtures/` 三张自制 PNG 与人工观察点。
 
 ```text
@@ -25,7 +26,7 @@ POST /api/consult（文字 + 当前图）
   → retrieve_knowledge（Embedding 失败→空知识继续）
   → consult_model（失败→502；返回 [NEED_INFO] 或 [ADVICE] 路由）
   → 澄清前缀结束，否则 compare_products（合成规则；可能返回空）
-  → 拼接答复，保存本轮，返回响应
+  → 拼接答复，保存本轮（含 products_json），返回响应
 GET /api/sessions/{id} → 从 SQLite 读取同会话多轮
 ```
 
@@ -38,10 +39,12 @@ uv sync
 npm ci
 npm run build
 uv run pytest -q
+npm run test:frontend
+npm run build
 uv run uvicorn garment_quote_agent.main:app --app-dir src --host 127.0.0.1 --port 8765
 ```
 
-`npm run dev` 使用 Vite `/api` 代理至 `http://127.0.0.1:8765`，需对应后端已启动；构建后单服务访问不需要 dev server。交付提交的最终 pytest 与构建结果记在提交说明/交付记录；上轮验证是 28 passed 且构建成功；误触发修复后为 34 passed 且构建成功，真实验收仍是修复前的六轮快照。首次请求可能触发真实外部调用/费用；用独立 `DATABASE_PATH` 隔离验收。
+`npm run dev` 使用 Vite `/api` 代理至 `http://127.0.0.1:8765`，需对应后端已启动；构建后单服务访问不需要 dev server。交付提交的最终 pytest 与构建结果记在提交说明/交付记录；后端测试从 28 项到 34 项，现在 **37 passed**（含每轮商品保存/旧库迁移），前端引用测试 **7 passed**，`vue-tsc -b && vite build` 成功。以上不等于真实模型验收：真实验收仍是误触发修复前的六轮快照，未为本次界面改动重调真实模型；新界面以真实库只读展示和浏览器合成响应验证记录在 [界面验收](UI-VERIFICATION-2026-12-24.md)。首次请求可能触发真实外部调用/费用；用独立 `DATABASE_PATH` 隔离验收。
 
 ## 4. 已知限制、失败证据与改动原则
 
@@ -66,7 +69,7 @@ uv run uvicorn garment_quote_agent.main:app --app-dir src --host 127.0.0.1 --por
 
 1. **已完成的定向修复**：显式区分未知预算、避免“选购/棉质”等材料/护理关键词单独触发推荐、写明仅有合成展示卡片；新增普通问答与否定荐购、预算场景及三态标签的回归测试，旧真实验收保留，另开修复验证记录。T3/T5 的模型前缀与澄清路由未在本次改动范围；应继续用真实模型核实，不把已有路由单测当作本次新增覆盖。
 2. **小型标注集**：覆盖清晰/模糊/缺字段/冲突、哪些是常识哪些是事实、检索卡是否支撑答复；定义通过标准后调整提示词或模型。三张合成图不是准确率测试集，不宣称已测。
-3. **浏览器端到端与故障验证**：从页面实际测上传/历史/重命名/搜索/删除/继续；真实服务断连和超时的用户可见反馈，费用与延迟记录。健康缓存/接口与核心流程分离已有 mock 单测，但不等同真实浏览器验收。
+3. **浏览器端到端与故障验证**：咨询页已通过脚本化浏览器检查（空态多视口、真实旧会话只读渲染、mock 响应多轮/失败重试/刷新及内部滚动；见 [界面验收](UI-VERIFICATION-2026-12-24.md)）。仍应在真实服务上人工测实际上传/重命名/搜索/删除/继续，不把 mock 浏览器验证算成真实模型端到端；真实连断、超时、费用与延迟也需真实服务记录。健康缓存/接口与核心流程分离已有 mock 单测，但不等同真实模型端到端验收。
 4. **隐私、安全、数据治理**：图片文件名、文字/答复、知识库使用和保留说明；若要接入真实商品、真实商户数据或部署，先补来源与授权、数据更新、认证和权限等。当前没有真实交易或企业数据。
 5. **仅在有需求时扩展**：可在不改变显式流程的前提下加入候选选择、人工确认与版本记录；不要把合成商品当真实目录，也不要由当前检索知识自动推公式或报价。模型升级后重验引用、误触发、缓存和健康行为。
 
