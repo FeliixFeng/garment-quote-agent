@@ -1,16 +1,20 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import HomePage from './HomePage.vue'
-import ChatPage from './ChatPage.vue'
-import HistoryPage from './HistoryPage.vue'
+import WorkbenchPage from './WorkbenchPage.vue'
+import CasesPage from './CasesPage.vue'
+import RulesPage from './RulesPage.vue'
 
 export const router = createRouter({
   history: createWebHistory(),
   routes: [
-    { path: '/', name: 'home', component: HomePage },
-    { path: '/consult', name: 'consult', component: ChatPage },
-    { path: '/history', name: 'history', component: HistoryPage },
-    { path: '/history/:id([0-9a-fA-F]+)', name: 'history-detail', component: HistoryPage },
+    { path: '/', name: 'home', component: WorkbenchPage },
+    { path: '/case/:id', name: 'case', component: WorkbenchPage },
+    { path: '/cases', name: 'cases', component: CasesPage },
+    { path: '/rules', name: 'rules', component: RulesPage },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
-  scrollBehavior: () => ({ top: 0, behavior: 'smooth' }),
+  scrollBehavior(to, _from, saved) {
+    if (saved) return saved
+    if (to.hash) return { el: to.hash, top: 96 }
+    return { top: 0 }
+  },
 })

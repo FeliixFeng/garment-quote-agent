@@ -1,94 +1,114 @@
-from garment_quote_agent import storage
+from __future__ import annotations
+from pathlib import Path
+import json, shutil, sqlite3
+import pytest
+from garment_quote_agent.rules import evaluate_advice, load_rules
+from garment_quote_agent.storage import CaseConflict, confirm_case, create_case, get_case, get_report, initialize, record_attempt
+
+RULES=load_rules()
+
+def obs(quality='clear', defects=(), summary='清晰可见。'):
+    return {'quality':quality,'summary':summary,'defects':list(defects)}
+
+def defect(kind='stain',severity='major',zone='primary'):
+    return {'type':kind,'severity':severity,'zone':zone,'description':'可见异常'}
+
+def test_new_database_preserves_old_archive(tmp_path):
+    legacy=tmp_path/'app.db'
+    with sqlite3.connect(legacy) as db:
+        db.execute('CREATE TABLE consultations (user_text TEXT)')
+        db.execute("INSERT INTO consultations VALUES ('历史消费顾问记录')")
+    before=legacy.read_bytes()
+    target=tmp_path/'inspection.db'
+    initialize(target)
+    assert target.is_file() and legacy.read_bytes()==before
+    case=create_case(RULES,target)
+    assert case['case_no'].startswith('ZJ-') and case['status']=='collecting'
+    with sqlite3.connect(target) as db:
+        tables={row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert {'inspections','evidence','reports'}.issubset(tables)
 
 
-def test_session_crud_search_and_turn_order(tmp_path, monkeypatch):
-    db_path = tmp_path / "app.db"
-    original_connect = storage.connect
-    monkeypatch.setattr(storage, "connect", lambda path=None: original_connect(path or db_path))
-    storage.initialize()
-    session = storage.create_session("夏季衬衫")
-    storage.save_consultation("预算 300 元", "先核对标签。", None, [], session["id"])
-    storage.save_consultation("那怎么洗？", "按护理标签操作。", "care.png", [], session["id"])
-
-    assert storage.list_sessions(query="夏季")[0]["id"] == session["id"]
-    assert storage.list_sessions(query="预算")[0]["message_count"] == 2
-    assert storage.session_messages(session["id"])[1]["turn_index"] == 2
-    assert storage.list_sessions()[0]["image_name"] == "care.png"
-
-    assert storage.rename_session(session["id"], "通勤衣物")
-    assert storage.get_session(session["id"])["title"] == "通勤衣物"
-    assert storage.delete_session(session["id"])
-    assert storage.get_session(session["id"]) is None
-    assert storage.session_messages(session["id"]) == []
-
-
-def test_initialize_migrates_legacy_consultations(tmp_path, monkeypatch):
-    db_path = tmp_path / "legacy.db"
-    original_connect = storage.connect
-    monkeypatch.setattr(storage, "connect", lambda path=None: original_connect(path or db_path))
-    with storage.connect() as db:
-        db.execute(
-            "CREATE TABLE consultations (id INTEGER PRIMARY KEY, user_text TEXT NOT NULL, "
-            "assistant_text TEXT NOT NULL, image_name TEXT, knowledge_json TEXT NOT NULL DEFAULT '[]', "
-            "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"
-        )
-        db.execute("INSERT INTO consultations(user_text,assistant_text) VALUES('旧问题','旧回答')")
-
-    storage.initialize()
-    items = storage.list_sessions()
-    assert len(items) == 1
-    assert items[0]["title"] == "旧问题"
-    assert storage.session_messages(items[0]["id"])[0]["assistant_text"] == "旧回答"
+def test_evidence_and_receipt_are_durable_and_archived_snapshot_frozen(tmp_path):
+    target=tmp_path/'inspection.db'; initialize(target)
+    case=create_case(RULES,target)
+    meta={'note':'已核对外观','original_name':'front.png','stored_name':'fake-name.png','mime':'image/png','size_bytes':10,'sha256':'a'*64,'observation_model':'mock'}
+    updated, aid=record_attempt(case['id'],'front',obs(defects=[defect()]),ruleset=RULES,metadata=meta,path=target)
+    assert updated['status']=='collecting' and updated['advice']['rule_ids']==['EVI-01']
+    assert updated['advice']['can_confirm'] is False
+    with pytest.raises(CaseConflict): confirm_case(case['id'],decision='release',confirmer='质检员',reason='不完整',path=target)
+    updated,bid=record_attempt(case['id'],'back',obs(),ruleset=RULES,metadata=meta|{'stored_name':'second.png'},path=target)
+    assert updated['status']=='awaiting_confirmation' and updated['advice']['advice']=='rework'
+    assert updated['advice']['rule_ids']==['STAIN-01']
+    assert len(updated['evidence'])==2
+    result=confirm_case(case['id'],decision='rework',confirmer='李质检',reason='前胸污渍明显，送返修。',path=target)
+    number=result['report_no']; first=get_report(number,path=target)
+    assert first['status']=='archived' and first['actual_decision']=='rework'
+    assert first['confirmation']['changed_from_advice'] is False
+    assert first['archived_at'] and first['advice']['rule_ids']==['STAIN-01']
+    with pytest.raises(CaseConflict): confirm_case(case['id'],decision='release',confirmer='另一人',reason='改写',path=target)
+    with pytest.raises(CaseConflict):
+        record_attempt(case['id'],'front',obs(),ruleset=RULES,metadata=meta,path=target)
+    assert get_report(number,path=target)==first
+    count=get_case(case['id'],path=target)['evidence']
+    assert [e['stored_name'] for e in count]==['fake-name.png','second.png']
 
 
-def test_products_round_trip_as_turn_scoped_catalog(tmp_path, monkeypatch):
-    db_path = tmp_path / "products.db"
-    original_connect = storage.connect
-    monkeypatch.setattr(storage, "connect", lambda path=None: original_connect(path or db_path))
-    storage.initialize()
-    session = storage.create_session("Tshirt comparison")
-    catalogs = [
-        [{"id": "demo-shirt-cotton", "name": "基础棉质衬衫", "price": 199.0}],
-        [],
-    ]
-    first = storage.save_consultation("推荐一件通勤棉衬衫", "第一条回答", None, [], session["id"], products=catalogs[0])
-    second = storage.save_consultation("预算不够怎么选？", "第二条回答", None, [], session["id"], products=catalogs[1])
+def test_schema_guards_human_reason_and_status(tmp_path):
+    target=tmp_path/'inspection.db'; initialize(target)
+    case=create_case(RULES,target)
+    meta={'stored_name':'x.png','original_name':'x.png','mime':'image/png','size_bytes':10,'sha256':'x'}
+    # A clear first view that already reports a stain still yields only coverage advice.
+    c,_=record_attempt(case['id'],'front',obs(defects=[defect()]),ruleset=RULES,metadata=meta,path=target)
+    assert c['advice']['advice']=='awaiting_evidence' and not c['advice']['can_confirm']
+    assert 'EVI-01' in c['advice']['rule_ids']
+    with pytest.raises(CaseConflict): record_attempt(case['id'],'front',obs(),ruleset=RULES,metadata=meta,path=target)
+    c,_=record_attempt(case['id'],'back',obs(defects=[defect('loose_thread', 'minor','secondary')]),ruleset=RULES,metadata=meta,path=target)
+    assert c['advice']['advice']=='rework' and {'STAIN-01','THREAD-01'}.issubset(c['advice']['rule_ids'])
+    for decision in ('downgrade','release'):
+        with pytest.raises(ValueError): confirm_case(case['id'],decision=decision,confirmer='质检员',reason='',path=target)
+    with pytest.raises(ValueError): confirm_case(case['id'],decision='rework',confirmer='',reason='有理由',path=target)
+    with pytest.raises(ValueError): confirm_case(case['id'],decision='scrap',confirmer='质检员',reason='有理由',path=target)
+    done=confirm_case(case['id'],decision='release',confirmer='周质检',reason='现场复看认定为光影，实际无该缺陷。',path=target)
+    report=get_report(done['report_no'],path=target)
+    assert report['confirmation']['changed_from_advice'] is True and report['actual_decision']=='release'
+    assert report['confirmation']['reason'].startswith('现场复看')
 
-    messages = storage.session_messages(session["id"])
-    assert [(m["id"], m["products"]) for m in messages] == [(first, catalogs[0]), (second, [])]
-    assert storage.get_consultation(first)["products"] == catalogs[0]
-    assert next(item for item in storage.recent_consultations() if item["id"] == first)["products"] == catalogs[0]
-    assert storage.get_session(session["id"]) is not None
+
+def test_manual_review_cannot_confirm_or_append_and_bad_attempt_retained(tmp_path):
+    target=tmp_path/'inspection.db'; initialize(target)
+    case=create_case(RULES,target)
+    meta={'stored_name':'x.png','original_name':'x.png','mime':'image/jpeg','size_bytes':10,'sha256':'x'}
+    # A blurry photo is kept as an attempt, but its defects are not usable evidence.
+    blurry={'quality':'blurry','summary':'正面失焦','defects':[]}
+    c,_=record_attempt(case['id'],'front',blurry,ruleset=RULES,metadata=meta,path=target)
+    assert c['evidence'][0]['defects']==[] and c['advice']['advice']=='awaiting_evidence'
+    assert 'IMG-01' in c['advice']['rule_ids']
+    with pytest.raises(CaseConflict): confirm_case(case['id'],decision='rework',confirmer='质检员',reason='强行出单',path=target)
+    # Retry the same view with a clear photo, then submit another blurry one for back.
+    meta2=meta|{'stored_name':'y.png'}
+    c,_=record_attempt(case['id'],'front',obs(),ruleset=RULES,metadata=meta2,path=target)
+    assert len(c['evidence'])==2 and c['status']=='collecting'
+    c,_=record_attempt(case['id'],'back',{'quality':'partial','summary':'背面未拍全','defects':[]},ruleset=RULES,metadata=meta2,path=target)
+    assert c['status']=='collecting' and c['advice']['advice']=='awaiting_evidence'
+    assert len(c['evidence'])==3 and c['advice']['missing_views']==['back']
+    with pytest.raises(CaseConflict): confirm_case(case['id'],decision='release',confirmer='质检员',reason='不完整',path=target)
+    # back clear with unclassifiable other -> manual review gate, never confirmable
+    c,_=record_attempt(case['id'],'back',obs(defects=[defect('other','minor','primary')]),ruleset=RULES,metadata=meta2|{'stored_name':'z.png'},path=target)
+    assert c['status']=='manual_review' and c['advice']['advice']=='manual_review' and c['advice']['can_confirm'] is False
+    with pytest.raises(CaseConflict): confirm_case(case['id'],decision='rework',confirmer='周质检',reason='强行出单',path=target)
+    with pytest.raises(CaseConflict): record_attempt(case['id'],'front',obs(),ruleset=RULES,metadata=meta,path=target)
 
 
-def test_initialize_gives_old_consultations_an_empty_catalog(tmp_path, monkeypatch):
-    db_path = tmp_path / "existing.db"
-    original_connect = storage.connect
-    monkeypatch.setattr(storage, "connect", lambda path=None: original_connect(path or db_path))
-    storage.initialize()
-    session = storage.create_session("旧记录")
-    first = storage.save_consultation("旧问题", "旧回答", None, [], session["id"])
-    with storage.connect() as db:
-        db.execute("DROP INDEX IF EXISTS idx_consultations_session")
-        db.execute("ALTER TABLE consultations RENAME TO old_consultations")
-        db.execute(
-            "CREATE TABLE consultations (id INTEGER PRIMARY KEY AUTOINCREMENT, user_text TEXT NOT NULL, "
-            "assistant_text TEXT NOT NULL, image_name TEXT, knowledge_json TEXT NOT NULL DEFAULT '[]', "
-            "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, session_id TEXT, turn_index INTEGER NOT NULL DEFAULT 1)"
-        )
-        db.execute(
-            "INSERT INTO consultations(id, user_text, assistant_text, image_name, knowledge_json, "
-            "created_at, session_id, turn_index) SELECT id, user_text, assistant_text, image_name, "
-            "knowledge_json, created_at, session_id, turn_index FROM old_consultations"
-        )
-        db.execute("DROP TABLE old_consultations")
-
-    storage.initialize()
-    messages = storage.session_messages(session["id"])
-    assert len(messages) == 1
-    assert messages[0]["id"] == first
-    assert messages[0]["assistant_text"] == "旧回答"
-    assert messages[0]["knowledge"] == []
-    assert messages[0]["products"] == []
-    assert storage.get_consultation(first)["products"] == []
-    assert storage.recent_consultations()[0]["products"] == []
+def test_down_grade_approval_required_even_when_adopting(tmp_path):
+    target=tmp_path/'inspection.db'; initialize(target)
+    case=create_case(RULES,target)
+    meta={'stored_name':'x.png','original_name':'x.png','mime':'image/png','size_bytes':10,'sha256':'x'}
+    record_attempt(case['id'],'front',obs(),ruleset=RULES,metadata=meta,path=target)
+    c,_=record_attempt(case['id'],'back',obs(defects=[defect('stain','minor','secondary')]),ruleset=RULES,metadata=meta,path=target)
+    assert c['advice']['advice']=='downgrade' and c['advice']['rule_ids']==['DOWN-01']
+    with pytest.raises(ValueError): confirm_case(case['id'],decision='downgrade',confirmer='周质检',reason=' ',path=target)
+    done=confirm_case(case['id'],decision='downgrade',confirmer='周质检',reason='质量负责人已批准该件作为员工内购接收。',path=target)
+    r=get_report(done['report_no'],path=target)
+    assert r['confirmation']['changed_from_advice'] is False and r['actual_decision']=='downgrade'
+    assert '员工内购' in r['confirmation']['reason']

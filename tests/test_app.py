@@ -1,334 +1,296 @@
 from __future__ import annotations
 
-import asyncio
+from dataclasses import replace
+from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
-from garment_quote_agent import main
+from garment_quote_agent import inspection, main, storage
+from garment_quote_agent.rules import evaluate_advice, load_rules
 from garment_quote_agent.services import ModelServiceError
 
+PNG = b"\x89PNG\r\n\x1a\n" + b"fake-image-for-offline-route-tests"
+RULES = load_rules()
 
-def test_home_serves_built_frontend(tmp_path, monkeypatch):
-    monkeypatch.setattr(main, "FRONTEND_DIR", tmp_path)
-    (tmp_path / "index.html").write_text('<div id="app">织见</div>', encoding="utf-8")
-    monkeypatch.setattr(main, "initialize", lambda: None)
+
+def observation(note: str) -> dict:
+    if note == "blurry":
+        return {"quality": "blurry", "summary": "正面失焦", "defects": []}
+    if note == "stain":
+        return {"quality": "clear", "summary": "前胸明显深色斑渍。", "defects": [
+            {"type": "stain", "zone": "primary", "severity": "major", "description": "前胸中部明显深色污渍"}]}
+    if note == "minor":
+        return {"quality": "clear", "summary": "后片下摆附近一处浅淡印迹。", "defects": [
+            {"type": "stain", "zone": "secondary", "severity": "minor", "description": "后片下摆附近浅小印"}]}
+    if note == "other":
+        return {"quality": "clear", "summary": "右肩可见无法归类的异常。", "defects": [
+            {"type": "other", "zone": "primary", "severity": "unknown", "description": "右肩可见不明异常"}]}
+    if note == "thread":
+        return {"quality": "clear", "summary": "左袖口外露浮线。", "defects": [
+            {"type": "loose_thread", "zone": "secondary", "severity": "minor", "description": "左袖口外露浮线"}]}
+    return {"quality": "clear", "summary": "未见规则列明的可见异常。", "defects": []}
+
+
+class FakeGraph:
+    def __init__(self):
+        self.calls = []
+
+    async def ainvoke(self, state):
+        self.calls.append(state)
+        obs = observation(state.get("note", ""))
+        attempt = {"view": state["view"], **obs}
+        advice = evaluate_advice(state["ruleset"], [*state.get("existing_evidence", []), attempt])
+        verdict = advice["advice"]
+        if verdict in {"rework", "downgrade", "release"}:
+            retrieval = {"status": "ready", "for_advice": verdict, "cards": [
+                {"id": "CARD-STAIN", "title": "污渍处置规则卡", "text": "教学规则说明", "source": "项目教学规则", "score": 0.9}]}
+        elif verdict == "manual_review":
+            retrieval = {"status": "not_needed", "cards": [], "for_advice": verdict, "message": "转人工复核，不取规则卡。"}
+        else:
+            retrieval = {"status": "not_needed", "cards": [], "for_advice": verdict, "message": "待补证，不取规则卡。"}
+        return {"observation": obs, "advice": advice, "retrieval": retrieval}
+
+
+@pytest.fixture()
+def api(tmp_path, monkeypatch):
+    db, files = tmp_path / "inspection.db", tmp_path / "evidence"
+    patched = replace(storage.settings, database_path=db, evidence_dir=files)
+    monkeypatch.setattr(storage, "settings", patched)
+    monkeypatch.setattr(main, "settings", patched)
+    fake = FakeGraph()
+    monkeypatch.setattr(main, "inspection_graph", fake)
     with TestClient(main.app) as client:
-        response = client.get("/")
-    assert response.status_code == 200
-    assert 'id="app"' in response.text
-    assert "织见" in response.text
+        yield client, fake, db, files
 
 
-def test_history_routes_list_and_detail(monkeypatch):
-    monkeypatch.setattr(main, "initialize", lambda: None)
-    sample = {
-        "id": 7,
-        "user_text": "这件衬衫怎么洗",
-        "assistant_text": "请先看洗护标签。",
-        "image_name": None,
-        "knowledge": [],
-        "created_at": "2026-12-24 12:00:00",
-    }
-    monkeypatch.setattr(main, "recent_consultations", lambda limit=12: [sample])
-    monkeypatch.setattr(main, "get_consultation", lambda item_id: sample if item_id == 7 else None)
-    with TestClient(main.app) as client:
-        listed = client.get("/api/history?limit=100")
-        detail = client.get("/api/history/7")
-        missing = client.get("/api/history/999")
-        deep_link = client.get("/history/7")
-    assert listed.status_code == 200
-    assert listed.json()["items"][0]["id"] == 7
-    assert detail.json()["assistant_text"] == "请先看洗护标签。"
-    assert missing.status_code == 404
-    assert deep_link.status_code == 200
-    assert 'id="app"' in deep_link.text
+def create(client) -> str:
+    response = client.post("/api/inspections", json={})
+    assert response.status_code == 201
+    return response.json()["id"]
 
 
-def test_consult_returns_json_and_saves_history(monkeypatch):
-    history = []
-    sample_session = {"id": "session-1", "title": "帮我看看怎么洗"}
-    monkeypatch.setattr(main, "initialize", lambda: None)
-    monkeypatch.setattr(main, "create_session", lambda title: sample_session)
-    monkeypatch.setattr(main, "get_session", lambda session_id: sample_session if session_id == "session-1" else None)
-    monkeypatch.setattr(main, "session_messages", lambda session_id: [])
-
-    def fake_save(user_text, assistant_text, image_name, knowledge, session_id, products=None):
-        history.append({"user_text": user_text, "assistant_text": assistant_text, "knowledge": knowledge, "session_id": session_id, "products": products})
-        return 1
-
-    class FakeGraph:
-        async def ainvoke(self, state, config):
-            assert state["message"] == "帮我看看怎么洗"
-            assert state["history"] == []
-            assert config["configurable"]["thread_id"] == "session-1"
-            return {"answer": "请遵循衣物标签。", "knowledge": [{"id": "care", "title": "洗护标签", "text": "遵循标签", "source": "测试"}], "products": [], "needs_clarification": False}
-
-    monkeypatch.setattr(main, "consultation_graph", FakeGraph())
-    monkeypatch.setattr(main, "build_consultation_graph", lambda checkpointer=None: FakeGraph())
-    monkeypatch.setattr(main, "save_consultation", fake_save)
-
-    with TestClient(main.app) as client:
-        response = client.post("/api/consult", data={"message": "帮我看看怎么洗"})
-    assert response.status_code == 200
-    assert response.json()["answer"] == "请遵循衣物标签。"
-    assert response.json()["knowledge"][0]["id"] == "care"
-    assert response.json()["session_id"] == "session-1"
-    assert history[0]["user_text"] == "帮我看看怎么洗"
-    assert history[0]["session_id"] == "session-1"
-    assert history[0]["products"] == []
+def submit(client, case_id: str, view: str = "front", note: str = "none", data: bytes = PNG,
+           mime: str = "image/png", name: str = "sample.png", text_note: str | None = None):
+    return client.post(f"/api/inspections/{case_id}/evidence",
+                       data={"view": view, "note": note if text_note is None else text_note},
+                       files={"image": (name, data, mime)})
 
 
-def test_consult_saves_the_same_products_it_returns(monkeypatch):
-    session = {"id": "catalog-session", "title": "对比商品"}
-    returned_catalog = [{"id": "demo-shirt-cotton", "name": "基础棉质衬衫", "price": 199.0, "source": "项目合成商品卡"}]
-    saved = {}
-    monkeypatch.setattr(main, "initialize", lambda: None)
-    monkeypatch.setattr(main, "get_session", lambda session_id: session if session_id == session["id"] else None)
-    monkeypatch.setattr(main, "session_messages", lambda session_id: [])
-
-    class FakeGraph:
-        async def ainvoke(self, state, config):
-            return {"answer": "请对照成分与预算。", "knowledge": [], "products": returned_catalog}
-
-    def capture_save(*args, **kwargs):
-        saved.update(kwargs)
-        return 1
-
-    monkeypatch.setattr(main, "consultation_graph", FakeGraph())
-    monkeypatch.setattr(main, "save_consultation", capture_save)
-    with TestClient(main.app) as client:
-        response = client.post("/api/consult", data={"message": "预算三百元，推荐一件棉衬衫", "session_id": session["id"]})
-
-    assert response.status_code == 200
-    assert response.json()["products"] == returned_catalog
-    assert saved == {"session_id": session["id"], "products": returned_catalog}
+def test_create_lists_draft_and_blocks_early_confirmation(api):
+    client, fake, _, _ = api
+    case_id = create(client)
+    detail = client.get(f"/api/inspections/{case_id}").json()
+    assert detail["status"] == "collecting" and detail["actual_decision"] is None
+    assert detail["advice"]["advice"] == "awaiting_evidence" and detail["advice"]["can_confirm"] is False
+    assert detail["advice"]["missing_views"] == ["front", "back"]
+    assert detail["report_no"] is None and detail["evidence"] == []
+    response = client.post(f"/api/inspections/{case_id}/confirm",
+                           json={"decision": "release", "confirmer": "质检员", "reason": "先出单"})
+    assert response.status_code == 409
+    listed = client.get("/api/inspections").json()
+    assert listed["total"] == 1 and listed["counts"]["collecting"] == 1 and listed["counts"]["archived"] == 0
+    assert listed["items"][0]["id"] == case_id and listed["items"][0]["report_no"] is None
+    assert fake.calls == []
+    order = client.get("/api/order").json()
+    assert order["ruleset"]["id"] == "ZJ-QC-01" and len(order["rules"]) == 9
 
 
-def test_consult_accepts_test_image_without_persisting_bytes(monkeypatch):
-    session = {"id": "image-session", "title": "图片测试"}
-    captured = {}
-    monkeypatch.setattr(main, "create_session", lambda title: session)
-    monkeypatch.setattr(main, "get_session", lambda session_id: session if session_id == session["id"] else None)
-    monkeypatch.setattr(main, "session_messages", lambda session_id: [])
-
-    class FakeGraph:
-        async def ainvoke(self, state, config):
-            captured.update(state)
-            return {"answer": "看到了合成测试卡片。", "knowledge": [], "products": [], "needs_clarification": False}
-
-    monkeypatch.setattr(main, "consultation_graph", FakeGraph())
-    monkeypatch.setattr(main, "save_consultation", lambda *args, **kwargs: 1)
-    fixture = main.PACKAGE_DIR.parents[1] / "data" / "test-fixtures" / "01-readable-composition.png"
-
-    with TestClient(main.app) as client:
-        response = client.post(
-            "/api/consult",
-            data={"message": "请读出图片信息"},
-            files={"image": (fixture.name, fixture.read_bytes(), "image/png")},
-        )
-
-    assert response.status_code == 200
-    assert captured["image"] == fixture.read_bytes()
-    assert captured["mime_type"] == "image/png"
-    assert response.json()["image_name"] == fixture.name
-    assert "image" not in response.json()
-
-
-def test_clarification_route_skips_products(monkeypatch):
-    monkeypatch.setattr(main, "initialize", lambda: None)
-    captured = {}
-
-    async def fake_search(db_path, query, limit=3):
-        captured["query"] = query
-        return []
-
-    async def fake_model(text, **kwargs):
-        return "[NEED_INFO]请补充吊牌上的成分标签。"
-
-    monkeypatch.setattr(main, "search_knowledge", fake_search)
-    monkeypatch.setattr(main, "analyze_consultation", fake_model)
-    result = asyncio.run(main.consultation_graph.ainvoke({"message": "这件衣服该怎么洗？"}))
-    assert result["needs_clarification"] is True
-    assert result["answer"] == "请补充吊牌上的成分标签。"
-    assert result["knowledge"] == []
-    assert result.get("products", []) == []
-    assert captured["query"] == "这件衣服该怎么洗？"
-
-
-def test_compare_products_node_uses_budget_without_model(monkeypatch):
-    monkeypatch.setattr(main, "initialize", lambda: None)
-
-    async def fake_search(db_path, query, limit=3):
-        return []
-
-    async def fake_model(text, **kwargs):
-        return "请按预算与成分标签综合比较。"
-
-    monkeypatch.setattr(main, "search_knowledge", fake_search)
-    monkeypatch.setattr(main, "analyze_consultation", fake_model)
-    result = asyncio.run(
-        main.consultation_graph.ainvoke(
-            {"message": "预算不超过230元，想买一件通勤棉衬衫，请推荐商品。"}
-        )
-    )
-    assert result["needs_clarification"] is False
-    assert result["answer"].startswith("请按预算与成分标签综合比较。")
-    assert "不代表真实在售商品" in result["answer"]
-    assert len(result["products"]) == 4
-    assert all(product["source"] == "项目合成商品卡，不代表真实商品" for product in result["products"])
-    flags = {product["id"]: product["over_budget"] for product in result["products"]}
-    assert flags["demo-shirt-cotton"] is False and flags["demo-shirt-blend"] is False
-    assert all(flags[product_id] for product_id in ("demo-shirt-viscose", "demo-shirt-linen"))
-    assert result["products"][0]["match_score"] == 4  # 通勤、棉、衬衫、预算内
+def test_release_flow_is_human_confirmed_and_archived_read_only(api):
+    client, fake, db, files = api
+    case_id = create(client)
+    first = submit(client, case_id, note="none", name="正面 原图.png")
+    assert first.status_code == 200
+    body = first.json()
+    assert body["case"]["status"] == "collecting"
+    assert body["case"]["advice"]["advice"] == "awaiting_evidence"
+    assert "EVI-01" in body["case"]["advice"]["rule_ids"]
+    assert body["attempt"]["view"] == "front" and body["attempt"]["quality"] == "clear"
+    assert body["attempt"]["original_name"] == "正面 原图.png"
+    assert len(list(files.iterdir())) == 1 and len(fake.calls) == 1
+    # A clear view cannot be collected twice; the second request never hits the model.
+    duplicate = submit(client, case_id, note="none")
+    assert duplicate.status_code == 409 and len(fake.calls) == 1
+    img = client.get(body["attempt"]["image_url"])
+    assert img.status_code == 200 and img.content == PNG and img.headers["content-type"] == "image/png"
+    second = submit(client, case_id, "back", note="none")
+    assert second.status_code == 200
+    case = second.json()["case"]
+    assert case["status"] == "awaiting_confirmation"
+    assert case["advice"]["advice"] == "release" and case["advice"]["rule_ids"] == ["REL-01"]
+    assert case["advice"]["can_confirm"] is True and len(case["evidence"]) == 2
+    assert case["advice"]["retrieval"]["status"] == "ready" and case["advice"]["retrieval"]["cards"][0]["id"] == "CARD-STAIN"
+    # The model recommendation alone makes no report.
+    assert client.get("/api/inspections").json()["counts"]["awaiting_confirmation"] == 1
+    # Schema guards, missing reason, whitespace-only confirmer, unknown decision.
+    assert client.post(f"/api/inspections/{case_id}/confirm", json={"decision": "release", "confirmer": "周质检", "reason": ""}).status_code == 422
+    assert client.post(f"/api/inspections/{case_id}/confirm", json={"decision": "release", "confirmer": "   ", "reason": "已核对实物"}).status_code == 422
+    assert client.post(f"/api/inspections/{case_id}/confirm", json={"decision": "scrap", "confirmer": "周质检", "reason": "已核对实物"}).status_code == 422
+    done = client.post(f"/api/inspections/{case_id}/confirm", json={"decision": "release", "confirmer": "周质检", "reason": "实物与照片均可核对，同意放行。"})
+    assert done.status_code == 200
+    order = done.json()
+    report_no = order["report_no"]
+    assert report_no.startswith("ZJQC-") and order["case"]["status"] == "archived"
+    assert order["case"]["actual_decision"] == "release" and order["case"]["confirmation"]["confirmer"] == "周质检"
+    report = client.get(f"/api/reports/{report_no}").json()
+    assert report["status"] == "archived" and report["actual_label"] == "放行"
+    assert report["confirmation"]["changed_from_advice"] is False and report["confirmation"]["reason"].startswith("实物与照片")
+    assert report["advice"]["rule_ids"] == ["REL-01"] and len(report["evidence"]) == 2
+    assert report["archived_at"] and report["handoff"]
+    assert report["evidence"][1]["image_url"].startswith(f"/api/inspections/{case_id}/evidence/")
+    # Archive is immutable through every write endpoint.
+    assert client.post(f"/api/inspections/{case_id}/confirm", json={"decision": "release", "confirmer": "另一人", "reason": "重复确认"}).status_code == 409
+    assert submit(client, case_id, note="stain").status_code == 409
+    assert client.get(f"/api/reports/{report_no}").json() == report
+    listed = client.get("/api/inspections").json()
+    assert listed["counts"]["archived"] == 1 and listed["counts"]["awaiting_confirmation"] == 0
+    assert listed["items"][0]["report_no"] == report_no
+    assert client.get("/api/inspections", params={"q": "不存在"}).json()["total"] == 0
+    assert client.get("/api/inspections", params={"q": "周质检"}).json()["total"] == 1
+    assert client.get("/api/inspections", params={"status": "archived"}).json()["total"] == 1
+    assert client.get("/api/inspections", params={"status": "nonsense"}).status_code == 422
 
 
-def test_compare_products_node_skips_popular_but_unrelated_message(monkeypatch):
-    monkeypatch.setattr(main, "initialize", lambda: None)
-
-    async def fake_search(db_path, query, limit=3):
-        return []
-
-    async def fake_model(text, **kwargs):
-        return "通勤穿的棉衬衫请按照吊牌洗护，并留意透气性。"
-
-    monkeypatch.setattr(main, "search_knowledge", fake_search)
-    monkeypatch.setattr(main, "analyze_consultation", fake_model)
-    result = asyncio.run(main.consultation_graph.ainvoke({"message": "通勤穿的棉衬衫怎么洗？"}))
-    assert result["products"] == []
-    assert result["answer"] == "通勤穿的棉衬衫请按照吊牌洗护，并留意透气性。"
-
-
-def _consult_with_stub_model(monkeypatch, message: str):
-    monkeypatch.setattr(main, "initialize", lambda: None)
-    stub_answer = "这是针对原问题的普通答复。"
-
-    async def fake_search(db_path, query, limit=3):
-        return []
-
-    async def fake_model(text, **kwargs):
-        return stub_answer
-
-    monkeypatch.setattr(main, "search_knowledge", fake_search)
-    monkeypatch.setattr(main, "analyze_consultation", fake_model)
-    return asyncio.run(main.consultation_graph.ainvoke({"message": message}))
+def test_manual_override_requires_reason_and_keeps_both_decisions(api):
+    client, _, _, _ = api
+    case_id = create(client)
+    first = submit(client, case_id, note="stain").json()["case"]
+    assert first["status"] == "collecting" and first["advice"]["advice"] == "awaiting_evidence"
+    assert first["advice"]["can_confirm"] is False
+    case = submit(client, case_id, "back", note="none").json()["case"]
+    assert case["advice"]["advice"] == "rework" and case["advice"]["rule_ids"] == ["STAIN-01"]
+    assert "污渍" in case["evidence"][0]["defects"][0]["type_label"] and case["evidence"][0]["defects"][0]["severity"] == "major"
+    assert client.post(f"/api/inspections/{case_id}/confirm", json={"decision": "release", "confirmer": "周质检", "reason": " "}).status_code == 422
+    done = client.post(f"/api/inspections/{case_id}/confirm", json={"decision": "release", "confirmer": "周质检", "reason": "现场复看为可擦除表面浮灰，已实测无印迹。"}).json()
+    report = client.get(f"/api/reports/{done['report_no']}").json()
+    assert report["advice"]["advice"] == "rework" and report["actual_decision"] == "release"
+    assert report["confirmation"]["changed_from_advice"] is True
+    assert report["confirmation"]["reason"] == "现场复看为可擦除表面浮灰，已实测无印迹。"
+    assert report["actual_label"] == "放行" and report["handoff"]
+    assert report["next_step"] == next(x["next"] for x in report["dispositions"] if x["id"] == "release")
 
 
-def test_ordinary_questions_do_not_trigger_products(monkeypatch):
-    ordinary_messages = [
-        "请读出图片里的成分比例和商品类别。",
-        "夏天通勤穿棉质衬衫会不会闷？请给出有依据的选购提醒。",
-        "通勤穿的棉衬衫怎么洗？",
-        "比较一下棉和涤纶哪个透气。",
-        "棉衬衫和涤纶衬衫哪个更透气？",
-        "比较一下棉衬衫和涤纶衬衫的透气性。",
-        "推荐一种适合棉衬衫的洗涤剂。",
-        "推荐一种洗棉衬衫的方法。",
-        "推荐一个衬衫品牌。",
-        "预算300元，推荐一下使用什么软件。",
-        "预算300元，通勤用的耳机哪款好？",
-        "推荐一下怎么洗棉衬衫。",
-        "预算230元，通勤衬衫怎么洗？",
-        "衬衫预算230元，怎么洗？",
-        "棉衬衫最高洗涤温度30度。",
-        "这件衬衫的预算编制表在哪个部门？",
-        "预算表里记录了通勤衬衫的采购数量。",
-    ]
-    for message in ordinary_messages:
-        result = _consult_with_stub_model(monkeypatch, message)
-        assert result["products"] == [], message
-        assert result["answer"] == "这是针对原问题的普通答复。", message
+def test_downgrade_requires_approval_basis_even_when_adopting(api):
+    client, _, _, _ = api
+    case_id = create(client)
+    submit(client, case_id, note="none")
+    case = submit(client, case_id, "back", note="minor").json()["case"]
+    assert case["advice"]["advice"] == "downgrade" and case["advice"]["rule_ids"] == ["DOWN-01"]
+    assert "污渍" in case["evidence"][1]["defects"][0]["type_label"] and case["evidence"][1]["defects"][0]["severity"] == "minor"
+    assert client.post(f"/api/inspections/{case_id}/confirm", json={"decision": "downgrade", "confirmer": "周质检", "reason": "  "}).status_code == 422
+    done = client.post(f"/api/inspections/{case_id}/confirm", json={"decision": "downgrade", "confirmer": "周质检", "reason": "质量负责人批准转员工内购，业务已确认接收。"})
+    assert done.status_code == 200
+    report = client.get(f"/api/reports/{done.json()['report_no']}").json()
+    assert report["actual_decision"] == "downgrade" and report["confirmation"]["changed_from_advice"] is False
+    assert report["advice"]["rule_ids"] == ["DOWN-01"] and "员工内购" in report["confirmation"]["reason"]
+    item = next(x for x in report["dispositions"] if x["id"] == "downgrade")
+    assert report["handoff"] == item["handoff"] and report["next_step"] == item["next"]
 
 
-def test_negated_recommendation_does_not_trigger_products(monkeypatch):
-    result = _consult_with_stub_model(
-        monkeypatch, "不用给我推荐商品，只告诉我这件棉衬衫怎么洗。"
-    )
-    assert result["products"] == []
-    assert "不代表真实在售商品" not in result["answer"]
+def test_blurry_evidence_is_retained_but_never_counts_as_clear(api):
+    client, fake, _, files = api
+    case_id = create(client)
+    refused = submit(client, case_id, note="blurry").json()
+    case = refused["case"]
+    assert case["status"] == "collecting" and case["advice"]["can_confirm"] is False
+    assert case["advice"]["advice"] == "awaiting_evidence"
+    assert {"IMG-01", "EVI-01"}.issubset(case["advice"]["rule_ids"])
+    assert case["evidence"][0]["quality"] == "blurry" and case["evidence"][0]["quality_label"] == "模糊"
+    assert case["evidence"][0]["defects"] == []
+    assert client.get(refused["attempt"]["image_url"]).content == PNG
+    assert client.post(f"/api/inspections/{case_id}/confirm", json={"decision": "release", "confirmer": "周质检", "reason": "强行放行"}).status_code == 409
+    # Retake same view with clear evidence; failed attempt remains in the case.
+    clear = submit(client, case_id, note="none").json()["case"]
+    assert len(clear["evidence"]) == 2 and clear["status"] == "collecting"
+    assert clear["advice"]["missing_views"] == ["back"]
+    # Blurry back still does not complete coverage.
+    back = submit(client, case_id, "back", note="blurry").json()["case"]
+    assert back["status"] == "collecting" and len(back["evidence"]) == 3
+    assert back["advice"]["missing_views"] == ["back"] and not back["advice"]["can_confirm"]
+    assert len(fake.calls) == 3 and len(list(files.iterdir())) == 3
+    assert client.get(f"/api/inspections/{case_id}").json()["evidence"][0]["quality"] == "blurry"
 
 
-def test_explicit_product_request_without_budget_is_unrated(monkeypatch):
-    for message in (
-        "想买一件通勤穿的棉衬衫，请推荐商品。",
-        "通勤衬衫想比较棉和混纺，哪款好？",
-        "推荐一件通勤衬衫。",
-        "推荐300元左右的通勤棉衬衫。",
-        "推荐一件好清洗的通勤衬衫。",
-    ):
-        result = _consult_with_stub_model(monkeypatch, message)
-        assert len(result["products"]) == 4, message
-        assert all(product["budget_status"] == "not_provided" for product in result["products"])
-        assert all(product["over_budget"] is False for product in result["products"])
-        assert "合成演示商品" in result["answer"] and "不代表真实在售商品" in result["answer"]
-        assert "未提供预算" in result["answer"]
-        assert "预算内" not in result["answer"] and "超出预算" not in result["answer"]
+def test_other_defect_goes_to_manual_review_and_cannot_be_confirmed(api):
+    client, _, _, files = api
+    case_id = create(client)
+    submit(client, case_id, note="none")
+    case = submit(client, case_id, "back", note="other").json()["case"]
+    assert case["status"] == "manual_review" and case["advice"]["advice"] == "manual_review"
+    assert case["advice"]["rule_ids"] == ["MAN-01"] and case["advice"]["can_confirm"] is False
+    assert case["actual_decision"] is None
+    # A not-needed retrieval for this exact verdict is attached, never a mismatched card.
+    assert case["advice"]["retrieval"]["status"] == "not_needed" and case["advice"]["retrieval"]["cards"] == []
+    assert "for_advice" not in case["advice"]["retrieval"]
+    assert client.post(f"/api/inspections/{case_id}/confirm", json={"decision": "rework", "confirmer": "周质检", "reason": "直接返工"}).status_code == 409
+    assert submit(client, case_id, "front", note="none").status_code == 409
+    assert client.get("/api/inspections").json()["counts"]["manual_review"] == 1
+    assert len(list(files.iterdir())) == 2 and client.get("/api/inspections").json()["counts"]["archived"] == 0
 
 
-def test_budget_scenario_triggers_without_explicit_recommendation(monkeypatch):
-    for message in (
-        "通勤穿的衬衫，预算不超过230元。",
-        "预算230元，不想买太贵的通勤棉衬衫，请推荐商品。",
-        "不要推荐贵的，只要通勤棉衬衫，预算230元。",
-    ):
-        result = _consult_with_stub_model(monkeypatch, message)
-        assert len(result["products"]) == 4, message
-        statuses = {product["id"]: product["budget_status"] for product in result["products"]}
-        assert statuses["demo-shirt-cotton"] == "within_budget"
-        assert statuses["demo-shirt-blend"] == "within_budget"
-        assert statuses["demo-shirt-viscose"] == "over_budget"
-        assert statuses["demo-shirt-linen"] == "over_budget"
-        assert "预算内" in result["answer"] and "超出预算" in result["answer"]
-        assert "未提供预算" not in result["answer"]
+def test_upload_and_lookup_guards_do_not_persist_rejected_files(api):
+    client, fake, _, files = api
+    case_id = create(client)
+    assert submit(client, case_id, "side", note="none").status_code == 400
+    assert submit(client, case_id, note="none", data=b"", mime="image/png").status_code == 400
+    assert submit(client, case_id, note="none", data=b"not an image", mime="image/png").status_code == 400
+    assert submit(client, case_id, note="none", data=b"%PDF-1.7", mime="application/pdf").status_code == 400
+    assert submit(client, case_id, note="none", text_note="字" * 401).status_code == 400
+    assert submit(client, case_id, note="none", data=b"\x89PNG\r\n\x1a\n" + b"x" * (8 * 1024 * 1024)).status_code == 413
+    assert fake.calls == [] and list(files.glob("*")) == []
+    assert client.get("/api/inspections/does-not-exist").status_code == 404
+    assert client.get("/api/reports/ZJQC-UNKNOWN").status_code == 404
+    assert client.get(f"/api/inspections/{case_id}/evidence/999/image").status_code == 404
+    assert client.post("/api/inspections/does-not-exist/confirm", json={"decision": "release", "confirmer": "甲", "reason": "测试"}).status_code == 404
+    assert client.get("/api/samples").json()["items"]
+    assert client.get("/api/samples/no-such-sample/image").status_code == 404
+    # A configured sample can be previewed as an actual image.
+    sample = client.get("/api/samples/a-front/image")
+    assert sample.status_code == 200 and sample.headers["content-type"] == "image/png"
 
 
-def test_recommendation_outside_budget_scene_requires_a_garment_cue():
-    from garment_quote_agent.main import _product_search_request
+def test_model_failure_returns_502_and_leaves_case_and_disk_unchanged(api, monkeypatch):
+    client, _, _, files = api
+    case_id = create(client)
 
-    assert _product_search_request("帮我推荐一部好看的电影") == (False, None)
-    assert _product_search_request("推荐一个衬衫品牌") == (False, None)
-    assert _product_search_request("推荐一种洗棉衬衫的方法") == (False, None)
-    assert _product_search_request("推荐一下衬衫的搭配") == (False, None)
-    assert _product_search_request("预算300元，推荐一下使用什么软件") == (False, None)
-    assert _product_search_request("帮我推荐一件通勤衬衫") == (True, None)
-    assert _product_search_request("推荐一件好清洗的通勤衬衫") == (True, None)
-    assert _product_search_request("通勤衬衫，预算不超过230元") == (True, 230.0)
+    class BrokenGraph:
+        async def ainvoke(self, state):
+            raise ModelServiceError("照片观察请求失败：TimeoutError")
 
-
-def test_demo_catalog_marks_all_budget_states():
-    from garment_quote_agent.catalog import compare_demo_products
-
-    assert all(item["budget_status"] == "not_provided" for item in compare_demo_products())
-    within = compare_demo_products(budget=300)
-    assert {item["budget_status"] for item in within} == {"within_budget", "over_budget"}
-    assert all(item["over_budget"] == (item["budget_status"] == "over_budget") for item in within)
+    monkeypatch.setattr(main, "inspection_graph", BrokenGraph())
+    response = submit(client, case_id, note="stain")
+    assert response.status_code == 502 and "照片观察请求失败" in response.json()["detail"]
+    assert client.get(f"/api/inspections/{case_id}").json()["evidence"] == []
+    assert list(Path(files).glob("*")) == []
 
 
-def test_retrieval_failure_allows_chat_without_fabricated_knowledge(monkeypatch):
-    monkeypatch.setattr(main, "initialize", lambda: None)
-    seen = {}
-
-    async def failing_search(db_path, query, limit=3):
-        raise ModelServiceError("Embedding 请求失败：ConnectError")
-
-    async def fake_model(text, **kwargs):
-        seen["knowledge"] = kwargs["knowledge"]
-        return "请依据标签，拿不准的地方可以补拍。"
-
-    monkeypatch.setattr(main, "search_knowledge", failing_search)
-    monkeypatch.setattr(main, "analyze_consultation", fake_model)
-    result = asyncio.run(main.consultation_graph.ainvoke({"message": "棉衬衫怎么看洗护？"}))
-    assert result["knowledge"] == []
-    assert seen["knowledge"] == []
-    assert result["answer"] == "请依据标签，拿不准的地方可以补拍。"
+def test_stale_retrieval_is_not_attached_to_new_advice(tmp_path):
+    storage.initialize(tmp_path / "inspection.db")
+    case = storage.create_case(RULES, tmp_path / "inspection.db")
+    meta = {"stored_name": "x.png", "original_name": "x.png", "mime": "image/png", "size_bytes": 1, "sha256": "x"}
+    storage.record_attempt(case["id"], "front", observation("none"), ruleset=RULES, metadata=meta, path=tmp_path / "inspection.db")
+    updated, _ = storage.record_attempt(case["id"], "back", observation("none"), ruleset=RULES, metadata=meta,
+                                        retrieval={"status": "ready", "for_advice": "rework", "cards": [{"id": "STALE"}]}, path=tmp_path / "inspection.db")
+    assert updated["advice"]["advice"] == "release" and updated["advice"]["retrieval"]["status"] == "degraded"
+    assert updated["advice"]["retrieval"]["cards"] == []
 
 
-def test_invalid_image_type_is_rejected(monkeypatch):
-    monkeypatch.setattr(main, "initialize", lambda: None)
-    with TestClient(main.app) as client:
-        response = client.post(
-            "/api/consult",
-            data={"message": "看一下"},
-            files={"image": ("bad.txt", b"not an image", "text/plain")},
-        )
-    assert response.status_code == 400
-    assert "图片格式仅支持" in response.json()["detail"]
+def test_bad_observation_is_rejected_even_if_it_bypasses_model_layer(tmp_path):
+    from garment_quote_agent.rules import ObservationError
+    path = tmp_path / "inspection.db"
+    storage.initialize(path)
+    case = storage.create_case(RULES, path)
+    meta = {"stored_name": "x.png", "original_name": "x.png", "mime": "image/png", "size_bytes": 1, "sha256": "x"}
+    with pytest.raises(ObservationError):
+        storage.record_attempt(case["id"], "front", {"quality": "unknown", "summary": "x", "defects": []}, ruleset=RULES, metadata=meta, path=path)
+    with pytest.raises(ObservationError):
+        storage.record_attempt(case["id"], "front", {"quality": "clear", "summary": "x", "defects": [
+            {"type": "made_up", "zone": "primary", "severity": "major", "description": "x"}]}, ruleset=RULES, metadata=meta, path=path)
+    assert storage.get_case(case["id"], path=path)["evidence"] == []
+
+
+def test_frontend_entry_and_spa_fallback_served(api):
+    client, _, _, _ = api
+    response = client.get("/inspection/any-client-route")
+    assert response.status_code == 200 and '<div id="app"></div>' in response.text
+    assert client.get("/api/unknown-route").status_code == 404

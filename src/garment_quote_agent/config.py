@@ -22,7 +22,8 @@ class Settings:
     ark_model: str = _value("ARK_MODEL", "deepseek-v4.1-flash-1214")
     embedding_base_url: str = _value("EMBEDDING_BASE_URL", "http://127.0.0.1:11434")
     embedding_model: str = _value("EMBEDDING_MODEL", "qwen3-embedding:0.6b")
-    database_path: Path = Path(_value("DATABASE_PATH", str(ROOT / "data/runtime/app.db")))
+    database_path: Path = Path(_value("INSPECTION_DATABASE_PATH", str(ROOT / "data/runtime/inspection.db")))
+    evidence_dir: Path = Path(_value("INSPECTION_EVIDENCE_DIR", str(ROOT / "data/runtime/evidence")))
 
 
 settings = Settings()

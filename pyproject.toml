@@ -1,7 +1,7 @@
 [project]
 name = "garment-quote-agent"
 version = "0.1.0"
-description = "服装商品图文核验与消费顾问智能体"
+description = "成衣可见外观质检与人工处置工作台（课程演示）"
 requires-python = ">=3.12"
 dependencies = [
   "fastapi>=0.115,<1",
