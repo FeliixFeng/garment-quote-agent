@@ -39,8 +39,9 @@ class FakeGraph:
     async def ainvoke(self, state):
         self.calls.append(state)
         obs = observation(state.get("note", ""))
-        attempt = {"view": state["view"], **obs}
-        advice = evaluate_advice(state["ruleset"], [*state.get("existing_evidence", []), attempt])
+        gid = state.get("garment_id")
+        attempt = {"view": state["view"], "garment_id": gid or "", **obs}
+        advice = evaluate_advice(state["ruleset"], [*state.get("existing_evidence", []), attempt], garment_id=gid)
         verdict = advice["advice"]
         if verdict in {"rework", "downgrade", "release"}:
             retrieval = {"status": "ready", "for_advice": verdict, "cards": [
@@ -64,16 +65,18 @@ def api(tmp_path, monkeypatch):
         yield client, fake, db, files
 
 
-def create(client) -> str:
-    response = client.post("/api/inspections", json={})
+def create(client, garment_id: str = "A") -> str:
+    response = client.post("/api/inspections", json={"garment_id": garment_id})
     assert response.status_code == 201
     return response.json()["id"]
 
 
 def submit(client, case_id: str, view: str = "front", note: str = "none", data: bytes = PNG,
-           mime: str = "image/png", name: str = "sample.png", text_note: str | None = None):
+           mime: str = "image/png", name: str = "sample.png", text_note: str | None = None,
+           garment_id: str = "A"):
     return client.post(f"/api/inspections/{case_id}/evidence",
-                       data={"view": view, "note": note if text_note is None else text_note},
+                       data={"view": view, "note": note if text_note is None else text_note,
+                             "garment_id": garment_id},
                        files={"image": (name, data, mime)})
 
 
@@ -92,8 +95,11 @@ def test_create_lists_draft_and_blocks_early_confirmation(api):
     assert listed["total"] == 1 and listed["counts"]["collecting"] == 1 and listed["counts"]["archived"] == 0
     assert listed["items"][0]["id"] == case_id and listed["items"][0]["report_no"] is None
     assert fake.calls == []
+    assert detail["garment_id"] == "A" and detail["garment_code"] == "SH-101-A" and detail["identity_ok"] is True
+    assert detail["evidence"] == []
     order = client.get("/api/order").json()
-    assert order["ruleset"]["id"] == "ZJ-QC-01" and len(order["rules"]) == 9
+    assert order["ruleset"]["id"] == "ZJ-QC-01" and len(order["rules"]) == 10
+    assert order["rules"][0]["id"] == "ID-01"
 
 
 def test_release_flow_is_human_confirmed_and_archived_read_only(api):
@@ -266,10 +272,11 @@ def test_model_failure_returns_502_and_leaves_case_and_disk_unchanged(api, monke
 
 def test_stale_retrieval_is_not_attached_to_new_advice(tmp_path):
     storage.initialize(tmp_path / "inspection.db")
-    case = storage.create_case(RULES, tmp_path / "inspection.db")
+    case = storage.create_case(RULES, "A", tmp_path / "inspection.db")
     meta = {"stored_name": "x.png", "original_name": "x.png", "mime": "image/png", "size_bytes": 1, "sha256": "x"}
-    storage.record_attempt(case["id"], "front", observation("none"), ruleset=RULES, metadata=meta, path=tmp_path / "inspection.db")
+    storage.record_attempt(case["id"], "front", observation("none"), ruleset=RULES, metadata=meta, garment_id="A", path=tmp_path / "inspection.db")
     updated, _ = storage.record_attempt(case["id"], "back", observation("none"), ruleset=RULES, metadata=meta,
+                                        garment_id="A",
                                         retrieval={"status": "ready", "for_advice": "rework", "cards": [{"id": "STALE"}]}, path=tmp_path / "inspection.db")
     assert updated["advice"]["advice"] == "release" and updated["advice"]["retrieval"]["status"] == "degraded"
     assert updated["advice"]["retrieval"]["cards"] == []
@@ -279,13 +286,13 @@ def test_bad_observation_is_rejected_even_if_it_bypasses_model_layer(tmp_path):
     from garment_quote_agent.rules import ObservationError
     path = tmp_path / "inspection.db"
     storage.initialize(path)
-    case = storage.create_case(RULES, path)
+    case = storage.create_case(RULES, "A", path)
     meta = {"stored_name": "x.png", "original_name": "x.png", "mime": "image/png", "size_bytes": 1, "sha256": "x"}
     with pytest.raises(ObservationError):
-        storage.record_attempt(case["id"], "front", {"quality": "unknown", "summary": "x", "defects": []}, ruleset=RULES, metadata=meta, path=path)
+        storage.record_attempt(case["id"], "front", {"quality": "unknown", "summary": "x", "defects": []}, ruleset=RULES, metadata=meta, garment_id="A", path=path)
     with pytest.raises(ObservationError):
         storage.record_attempt(case["id"], "front", {"quality": "clear", "summary": "x", "defects": [
-            {"type": "made_up", "zone": "primary", "severity": "major", "description": "x"}]}, ruleset=RULES, metadata=meta, path=path)
+            {"type": "made_up", "zone": "primary", "severity": "major", "description": "x"}]}, ruleset=RULES, metadata=meta, garment_id="A", path=path)
     assert storage.get_case(case["id"], path=path)["evidence"] == []
 
 

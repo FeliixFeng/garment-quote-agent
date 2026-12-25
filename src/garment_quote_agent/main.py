@@ -16,8 +16,9 @@ from .inspection import inspection_graph
 from .rules import DECISIONS, QUALITIES, VIEW_IDS, load_rules, present_case
 from .services import ModelServiceError, health_check
 from .storage import (
-    CaseConflict, CaseNotFound, confirm_case, create_case, get_case, get_by_case_no,
-    get_evidence_file_info, get_report, initialize, list_cases, record_attempt,
+    CaseConflict, CaseNotFound, GarmentIdentityError, confirm_case, create_case, garment_code,
+    get_case, get_by_case_no, get_evidence_file_info, get_report, initialize, list_cases,
+    record_attempt, validate_garment_id,
 )
 
 PACKAGE_DIR = Path(__file__).resolve().parent
@@ -33,9 +34,8 @@ IMAGE_FORMATS = {
 }
 
 
-class EvidenceChoice(BaseModel):
-    view: str
-    image_id: str | None = None
+class CreateInspectionBody(BaseModel):
+    garment_id: str = Field(min_length=1, max_length=12)
 
 
 class ConfirmBody(BaseModel):
@@ -59,6 +59,8 @@ def _sample_metadata() -> list[dict[str, Any]]:
     items = json.loads(path.read_text(encoding="utf-8"))
     for item in items:
         item["image_url"] = f"/api/samples/{item['id']}/image"
+        if item.get("garment_id"):
+            item["garment_code"] = garment_code(item["garment_id"])
     return items
 
 
@@ -118,8 +120,12 @@ async def api_inspections(
 
 
 @app.post("/api/inspections", status_code=201)
-async def api_create_inspection() -> dict[str, Any]:
-    return _present(create_case(_ruleset()))
+async def api_create_inspection(body: CreateInspectionBody) -> dict[str, Any]:
+    try:
+        garment = validate_garment_id(body.garment_id)
+    except GarmentIdentityError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return _present(create_case(_ruleset(), garment))
 
 
 @app.get("/api/inspections/{case_id}")
@@ -144,6 +150,7 @@ def _validated_image(image: UploadFile, content: bytes) -> tuple[str, str]:
 async def api_submit_evidence(
     case_id: str,
     view: str = Form(...),
+    garment_id: str = Form(...),
     note: str = Form(default=""),
     image: UploadFile = File(...),
 ) -> dict[str, Any]:
@@ -156,6 +163,17 @@ async def api_submit_evidence(
         raise HTTPException(status_code=404, detail="未找到这个检验案卷。")
     if case["status"] != "collecting":
         raise HTTPException(status_code=409, detail="当前已形成判定建议，不能追加照片；已归档案卷同样不可追加。")
+    bound = case.get("garment_id") or ""
+    declared = (garment_id or "").strip().upper()
+    if not bound or bound == "legacy-unbound":
+        raise HTTPException(status_code=409, detail="该案卷未绑定具体样衣，不能提交新照片；请新建绑定具体样衣的案卷。")
+    if not declared:
+        raise HTTPException(status_code=422, detail=f"请声明照片所属的成衣件号（本案卷绑定样衣 {bound}）；无法确认同一件的照片不能入库。")
+    if declared != bound.upper():
+        raise HTTPException(
+            status_code=409,
+            detail=f"正背面必须来自同一件样衣：本案卷绑定样衣 {bound}（内领标 {garment_code(bound)}），但提交声明的照片属于样衣 {declared}。照片未入库、不计入证据；请补拍样衣 {bound} 对应视角，或另建绑定样衣 {declared} 的案卷。",
+        )
     if any(e["view"] == view and e["quality"] == "clear" for e in case["evidence"]):
         raise HTTPException(status_code=409, detail="该视角已有清晰有效照片，不重复采集；请补拍尚缺的视角。")
     content = await image.read(MAX_IMAGE_BYTES + 1)
@@ -167,7 +185,8 @@ async def api_submit_evidence(
     try:
         result = await inspection_graph.ainvoke({
             "image": content, "mime_type": mime, "view": view, "note": note.strip()[:MAX_NOTE_LENGTH],
-            "ruleset": rules, "existing_evidence": case["evidence"], "db_path": str(settings.database_path),
+            "ruleset": rules, "existing_evidence": case["evidence"], "garment_id": bound,
+            "db_path": str(settings.database_path),
         })
     except ModelServiceError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -184,9 +203,12 @@ async def api_submit_evidence(
     }
     try:
         updated, attempt_id = record_attempt(
-            case_id, view, observation, ruleset=rules, metadata=metadata,
+            case_id, view, observation, ruleset=rules, metadata=metadata, garment_id=bound,
             retrieval=result.get("retrieval"), path=None,
         )
+    except GarmentIdentityError as exc:
+        stored_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except CaseConflict as exc:
         stored_path.unlink(missing_ok=True)
         raise HTTPException(status_code=409, detail=str(exc)) from exc

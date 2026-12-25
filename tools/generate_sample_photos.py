@@ -103,7 +103,11 @@ def draw_button(layer, cx, cy, r, broken=False, missing=False):
     # Arc highlight only, not an anomaly.
     line(d, [(cx - r * .64, cy - r * .45), (cx - r * .25, cy - r * .71), (cx + r * .22, cy - r * .7)], (255, 253, 238, 120), 2)
 
-def make_shirt(view: str, defect: str | None = None, seed: int = 21, messy_texture: bool = False) -> Image.Image:
+def make_shirt(view: str, defect: str | None = None, seed: int = 21, messy_texture: bool = False, garment: str = "A") -> Image.Image:
+    """Render one synthetic teaching shirt. ``garment`` is printed on the inner
+    neck label of the back view as ``SH-101-<garment>`` so that same-garment
+    checking can be exercised against a visible physical identifier; different
+    garments also use different seeds so their cloth texture differs."""
     random.seed(seed)
     bg = Image.new("RGBA", (W * S, H * S), (224, 219, 208, 255))
     # Tabletop: soft daylight, subtle paper/tablecloth texture; no text clutter.
@@ -238,13 +242,12 @@ def make_shirt(view: str, defect: str | None = None, seed: int = 21, messy_textu
         line(d, [(363, 203), (409, 189), (451, 184), (498, 189), (541, 203)], dark, 2)
         # inside neck label, sewn on the back yoke, only for back view
         label = Image.new("RGBA", bg.size, (0, 0, 0, 0)); ld = ImageDraw.Draw(label)
-        ld.rounded_rectangle(pts([(407, 232), (493, 279)]), radius=4 * S, fill=(240, 236, 218, 243), outline=(158, 155, 131, 165), width=1 * S)
-        ld.text((420 * S, 237 * S), "SH-101", font=font(19, True), fill=(74, 82, 73, 255))
-        ld.text((418 * S, 261 * S), "DEMO SAMPLE", font=font(8, False), fill=(93, 102, 92, 255))
-        line(ld, [(411, 247), (487, 247)], (143, 154, 139, 145), .8)
+        ld.rounded_rectangle(pts([(399, 230), (501, 281)]), radius=4 * S, fill=(240, 236, 218, 243), outline=(158, 155, 131, 165), width=1 * S)
+        ld.text((412 * S, 238 * S), f"SH-101-{garment}", font=font(15, True), fill=(45, 52, 45, 255))
+        ld.text((412 * S, 261 * S), "DEMO SAMPLE", font=font(8, False), fill=(93, 102, 92, 255))
         ink.alpha_composite(label)
-        for xx in (412, 487):
-            line(d, [(xx, 235), (xx, 276)], (249, 247, 233, 190), 1.8)
+        for xx in (402, 498):
+            line(d, [(xx, 235), (xx, 276)], (249, 247, 233, 190), 1.6)
     # Keep seam lines inside the garment silhouette so no stray strokes mimic defects.
     ink.putalpha(ImageChops.multiply(ink.getchannel("A"), full_mask))
     bg.alpha_composite(ink)
@@ -369,19 +372,20 @@ def make_shirt(view: str, defect: str | None = None, seed: int = 21, messy_textu
 
 
 SAMPLES = [
-    {"id": "a-front", "file": "shirt_a_front_clean.png", "view": "front", "mime": "image/png", "case": "a", "title": "样衣 A · 正面全貌", "hint": "基础款衬衫平铺正面。请观察是否有列明异常。"},
-    {"id": "a-back", "file": "shirt_a_back_clean.png", "view": "back", "mime": "image/png", "case": "a", "title": "样衣 A · 背面全貌", "hint": "同一件衬衫的背面，可见后育克与内领教学标。"},
-    {"id": "b-front", "file": "shirt_b_front_stain.png", "view": "front", "mime": "image/png", "case": "b", "title": "样衣 B · 正面全貌", "hint": "前胸有可见深色污渍。先补证，不急着下结论。"},
-    {"id": "t-back", "file": "shirt_t_back_minor.png", "view": "back", "mime": "image/png", "case": "t", "title": "样衣 T · 背面全貌", "hint": "后片下摆附近有一处较淡的小印迹；需补一张正面。"},
-    {"id": "t-front", "file": "shirt_t_front_clean.png", "view": "front", "mime": "image/png", "case": "t", "title": "样衣 T · 正面全貌", "hint": "与 T 背面配对的正面图，表面未见明显异常。"},
-    {"id": "c-front", "file": "shirt_c_front_thread.png", "view": "front", "mime": "image/png", "case": "c", "title": "样衣 C · 正面全貌", "hint": "左袖口外露可见浮线；补背面后应用规则观察。"},
-    {"id": "c-back", "file": "shirt_c_back_clean.png", "view": "back", "mime": "image/png", "case": "c", "title": "样衣 C · 背面全貌", "hint": "左袖口同处的背面照，用于完成取证。"},
-    {"id": "r-back", "file": "shirt_r_back_tear.png", "view": "back", "mime": "image/png", "case": "r", "title": "样衣 R · 背面全貌", "hint": "后片左下可见撕裂开口；先取证，再核对建议。"},
-    {"id": "r-front", "file": "shirt_r_front_clean.png", "view": "front", "mime": "image/png", "case": "r", "title": "样衣 R · 正面全貌", "hint": "与 R 背面配对的正面图。"},
-    {"id": "d-front", "file": "shirt_d_front_missing_button.png", "view": "front", "mime": "image/png", "case": "d", "title": "样衣 D · 正面全貌（缺扣）", "hint": "前门襟有一处应有纽扣的位置未见纽扣。"},
-    {"id": "d-back", "file": "shirt_d_back_clean.png", "view": "back", "mime": "image/png", "case": "d", "title": "样衣 D · 背面全貌", "hint": "与 D 正面配对的背面图。"},
-    {"id": "x-blur-front", "file": "shirt_x_front_blurry.png", "view": "front", "mime": "image/png", "case": "x", "title": "质量示例 · 正面失焦", "hint": "明显失焦的教学照片，不应计入有效或作为缺陷判定依据。"},
-    {"id": "x-back", "file": "shirt_x_back_clean.png", "view": "back", "mime": "image/png", "case": "x", "title": "样衣 X · 背面全貌", "hint": "背面清楚，但正面仍需清晰重拍。"}
+    {"id": "a-front", "file": "shirt_a_front_clean.png", "view": "front", "mime": "image/png", "case": "a", "garment_id": "A", "title": "样衣 A · 正面全貌", "hint": "先核对本案卷绑定样衣 A（内领标 SH-101-A）；基础款衬衫平铺正面，请观察是否有列明异常。"},
+    {"id": "a-back", "file": "shirt_a_back_clean.png", "view": "back", "mime": "image/png", "case": "a", "garment_id": "A", "title": "样衣 A · 背面全貌", "hint": "与 A 正面配对的背面，内领标 SH-101-A，可见后育克。"},
+    {"id": "b-front", "file": "shirt_b_front_stain.png", "view": "front", "mime": "image/png", "case": "b", "garment_id": "B", "title": "样衣 B · 正面全貌", "hint": "内领标 SH-101-B。前胸有可见深色污渍。先补证，不急着下结论。"},
+    {"id": "b-back", "file": "shirt_b_back_clean.png", "view": "back", "mime": "image/png", "case": "b", "garment_id": "B", "title": "样衣 B · 背面全貌", "hint": "与 B 正面配对的背面，内领标 SH-101-B，用于完成同件取证。"},
+    {"id": "t-back", "file": "shirt_t_back_minor.png", "view": "back", "mime": "image/png", "case": "t", "garment_id": "T", "title": "样衣 T · 背面全貌", "hint": "内领标 SH-101-T。后片下摆附近有一处较淡的小印迹；需补一张正面。"},
+    {"id": "t-front", "file": "shirt_t_front_clean.png", "view": "front", "mime": "image/png", "case": "t", "garment_id": "T", "title": "样衣 T · 正面全貌", "hint": "与 T 背面配对的正面图，表面未见明显异常。"},
+    {"id": "c-front", "file": "shirt_c_front_thread.png", "view": "front", "mime": "image/png", "case": "c", "garment_id": "C", "title": "样衣 C · 正面全貌", "hint": "内领标 SH-101-C 在背面；正面左袖口外露可见浮线；补背面后应用规则观察。"},
+    {"id": "c-back", "file": "shirt_c_back_clean.png", "view": "back", "mime": "image/png", "case": "c", "garment_id": "C", "title": "样衣 C · 背面全貌", "hint": "与 C 正面配对的背面，内领标 SH-101-C，用于完成取证。"},
+    {"id": "r-back", "file": "shirt_r_back_tear.png", "view": "back", "mime": "image/png", "case": "r", "garment_id": "R", "title": "样衣 R · 背面全貌", "hint": "内领标 SH-101-R。后片左下可见撕裂开口；先取证，再核对建议。"},
+    {"id": "r-front", "file": "shirt_r_front_clean.png", "view": "front", "mime": "image/png", "case": "r", "garment_id": "R", "title": "样衣 R · 正面全貌", "hint": "与 R 背面配对的正面图。"},
+    {"id": "d-front", "file": "shirt_d_front_missing_button.png", "view": "front", "mime": "image/png", "case": "d", "garment_id": "D", "title": "样衣 D · 正面全貌（缺扣）", "hint": "内领标 SH-101-D 在背面。前门襟有一处应有纽扣的位置未见纽扣。"},
+    {"id": "d-back", "file": "shirt_d_back_clean.png", "view": "back", "mime": "image/png", "case": "d", "garment_id": "D", "title": "样衣 D · 背面全貌", "hint": "与 D 正面配对的背面图，内领标 SH-101-D。"},
+    {"id": "x-blur-front", "file": "shirt_x_front_blurry.png", "view": "front", "mime": "image/png", "case": "x", "garment_id": "X", "title": "质量示例 · 正面失焦", "hint": "内领标 SH-101-X 在背面。明显失焦的教学照片，不应计入有效或作为缺陷判定依据。"},
+    {"id": "x-back", "file": "shirt_x_back_clean.png", "view": "back", "mime": "image/png", "case": "x", "garment_id": "X", "title": "样衣 X · 背面全貌", "hint": "内领标 SH-101-X。背面清楚，但正面仍需清晰重拍。"}
 ]
 
 def main():
@@ -390,25 +394,29 @@ def main():
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     cache = {}
-    def render(view, defect, seed=21):
-        key = (view, defect, seed)
+    # Each physical teaching sample gets its own garment id, seed and label.
+    garment_seeds = {"A": 21, "B": 22, "T": 23, "C": 24, "R": 25, "D": 26, "X": 27}
+    def render(view, defect, garment="A"):
+        seed = garment_seeds[garment]
+        key = (view, defect, garment)
         if key not in cache:
-            cache[key] = make_shirt(view, defect, seed)
+            cache[key] = make_shirt(view, defect, seed, garment=garment)
         return cache[key]
 
     jobs = {
-        "shirt_a_front_clean.png": ("front", None), "shirt_a_back_clean.png": ("back", None),
-        "shirt_b_front_stain.png": ("front", "stain_major"), "shirt_t_back_minor.png": ("back", "stain_slight"),
-        "shirt_t_front_clean.png": ("front", None), "shirt_c_front_thread.png": ("front", "loose_thread"),
-        "shirt_c_back_clean.png": ("back", None), "shirt_r_back_tear.png": ("back", "tear"),
-        "shirt_r_front_clean.png": ("front", None), "shirt_d_front_missing_button.png": ("front", "missing_button"),
-        "shirt_d_back_clean.png": ("back", None), "shirt_x_back_clean.png": ("back", None),
+        "shirt_a_front_clean.png": ("front", None, "A"), "shirt_a_back_clean.png": ("back", None, "A"),
+        "shirt_b_front_stain.png": ("front", "stain_major", "B"), "shirt_b_back_clean.png": ("back", None, "B"),
+        "shirt_t_back_minor.png": ("back", "stain_slight", "T"), "shirt_t_front_clean.png": ("front", None, "T"),
+        "shirt_c_front_thread.png": ("front", "loose_thread", "C"), "shirt_c_back_clean.png": ("back", None, "C"),
+        "shirt_r_back_tear.png": ("back", "tear", "R"), "shirt_r_front_clean.png": ("front", None, "R"),
+        "shirt_d_front_missing_button.png": ("front", "missing_button", "D"), "shirt_d_back_clean.png": ("back", None, "D"),
+        "shirt_x_back_clean.png": ("back", None, "X"),
     }
-    for name, (view, defect) in jobs.items():
-        img = render(view, defect)
+    for name, (view, defect, garment) in jobs.items():
+        img = render(view, defect, garment)
         img.save(args.out / name, "PNG", optimize=True)
         print("rendered", name, img.size)
-    blur = render("front", None).filter(ImageFilter.GaussianBlur(8.0))
+    blur = render("front", None, "X").filter(ImageFilter.GaussianBlur(8.0))
     # Add slight motion blur direction to make the quality example unmistakable.
     blur = blur.filter(ImageFilter.BoxBlur(1.2))
     blur.save(args.out / "shirt_x_front_blurry.png", "PNG", optimize=True)

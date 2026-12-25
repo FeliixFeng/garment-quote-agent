@@ -18,6 +18,7 @@ class InspectionState(TypedDict, total=False):
     note: str
     ruleset: dict[str, Any]
     existing_evidence: list[dict[str, Any]]
+    garment_id: str
     db_path: str
     observation: dict[str, Any]
     advice: dict[str, Any]
@@ -37,9 +38,12 @@ async def observe_node(state: InspectionState) -> dict[str, Any]:
 async def rules_node(state: InspectionState) -> dict[str, Any]:
     # Invalid attempts are kept as attempts but never evaluated as defect evidence.
     attempt = {
-        "view": state["view"], **state["observation"],
+        "view": state["view"], "garment_id": state.get("garment_id", ""), **state["observation"],
     }
-    advice = evaluate_advice(state["ruleset"], [*state.get("existing_evidence", []), attempt])
+    advice = evaluate_advice(
+        state["ruleset"], [*state.get("existing_evidence", []), attempt],
+        garment_id=state.get("garment_id"),
+    )
     return {"advice": advice}
 
 

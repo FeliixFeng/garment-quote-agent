@@ -5,8 +5,9 @@
     "view": "front",
     "mime": "image/png",
     "case": "a",
+    "garment_id": "A",
     "title": "样衣 A · 正面全貌",
-    "hint": "基础款衬衫平铺正面。请观察是否有列明异常。"
+    "hint": "先核对本案卷绑定样衣 A（内领标 SH-101-A）；基础款衬衫平铺正面，请观察是否有列明异常。"
   },
   {
     "id": "a-back",
@@ -14,8 +15,9 @@
     "view": "back",
     "mime": "image/png",
     "case": "a",
+    "garment_id": "A",
     "title": "样衣 A · 背面全貌",
-    "hint": "同一件衬衫的背面，可见后育克与内领教学标。"
+    "hint": "与 A 正面配对的背面，内领标 SH-101-A，可见后育克。"
   },
   {
     "id": "b-front",
@@ -23,8 +25,19 @@
     "view": "front",
     "mime": "image/png",
     "case": "b",
+    "garment_id": "B",
     "title": "样衣 B · 正面全貌",
-    "hint": "前胸有可见深色污渍。先补证，不急着下结论。"
+    "hint": "内领标 SH-101-B。前胸有可见深色污渍。先补证，不急着下结论。"
+  },
+  {
+    "id": "b-back",
+    "file": "shirt_b_back_clean.png",
+    "view": "back",
+    "mime": "image/png",
+    "case": "b",
+    "garment_id": "B",
+    "title": "样衣 B · 背面全貌",
+    "hint": "与 B 正面配对的背面，内领标 SH-101-B，用于完成同件取证。"
   },
   {
     "id": "t-back",
@@ -32,8 +45,9 @@
     "view": "back",
     "mime": "image/png",
     "case": "t",
+    "garment_id": "T",
     "title": "样衣 T · 背面全貌",
-    "hint": "后片下摆附近有一处较淡的小印迹；需补一张正面。"
+    "hint": "内领标 SH-101-T。后片下摆附近有一处较淡的小印迹；需补一张正面。"
   },
   {
     "id": "t-front",
@@ -41,6 +55,7 @@
     "view": "front",
     "mime": "image/png",
     "case": "t",
+    "garment_id": "T",
     "title": "样衣 T · 正面全貌",
     "hint": "与 T 背面配对的正面图，表面未见明显异常。"
   },
@@ -50,8 +65,9 @@
     "view": "front",
     "mime": "image/png",
     "case": "c",
+    "garment_id": "C",
     "title": "样衣 C · 正面全貌",
-    "hint": "左袖口外露可见浮线；补背面后应用规则观察。"
+    "hint": "内领标 SH-101-C 在背面；正面左袖口外露可见浮线；补背面后应用规则观察。"
   },
   {
     "id": "c-back",
@@ -59,8 +75,9 @@
     "view": "back",
     "mime": "image/png",
     "case": "c",
+    "garment_id": "C",
     "title": "样衣 C · 背面全貌",
-    "hint": "左袖口同处的背面照，用于完成取证。"
+    "hint": "与 C 正面配对的背面，内领标 SH-101-C，用于完成取证。"
   },
   {
     "id": "r-back",
@@ -68,8 +85,9 @@
     "view": "back",
     "mime": "image/png",
     "case": "r",
+    "garment_id": "R",
     "title": "样衣 R · 背面全貌",
-    "hint": "后片左下可见撕裂开口；先取证，再核对建议。"
+    "hint": "内领标 SH-101-R。后片左下可见撕裂开口；先取证，再核对建议。"
   },
   {
     "id": "r-front",
@@ -77,6 +95,7 @@
     "view": "front",
     "mime": "image/png",
     "case": "r",
+    "garment_id": "R",
     "title": "样衣 R · 正面全貌",
     "hint": "与 R 背面配对的正面图。"
   },
@@ -86,8 +105,9 @@
     "view": "front",
     "mime": "image/png",
     "case": "d",
+    "garment_id": "D",
     "title": "样衣 D · 正面全貌（缺扣）",
-    "hint": "前门襟有一处应有纽扣的位置未见纽扣。"
+    "hint": "内领标 SH-101-D 在背面。前门襟有一处应有纽扣的位置未见纽扣。"
   },
   {
     "id": "d-back",
@@ -95,8 +115,9 @@
     "view": "back",
     "mime": "image/png",
     "case": "d",
+    "garment_id": "D",
     "title": "样衣 D · 背面全貌",
-    "hint": "与 D 正面配对的背面图。"
+    "hint": "与 D 正面配对的背面图，内领标 SH-101-D。"
   },
   {
     "id": "x-blur-front",
@@ -104,8 +125,9 @@
     "view": "front",
     "mime": "image/png",
     "case": "x",
+    "garment_id": "X",
     "title": "质量示例 · 正面失焦",
-    "hint": "明显失焦的教学照片，不应计入有效或作为缺陷判定依据。"
+    "hint": "内领标 SH-101-X 在背面。明显失焦的教学照片，不应计入有效或作为缺陷判定依据。"
   },
   {
     "id": "x-back",
@@ -113,7 +135,8 @@
     "view": "back",
     "mime": "image/png",
     "case": "x",
+    "garment_id": "X",
     "title": "样衣 X · 背面全貌",
-    "hint": "背面清楚，但正面仍需清晰重拍。"
+    "hint": "内领标 SH-101-X。背面清楚，但正面仍需清晰重拍。"
   }
 ]

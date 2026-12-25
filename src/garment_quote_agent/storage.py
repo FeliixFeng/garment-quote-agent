@@ -1,5 +1,8 @@
 """SQLite persistence for inspection cases, failed/valid attempts and receipts.
 
+One case is bound to exactly one physical teaching garment (``garment_id``).
+Only photos carrying that same garment identity may be recorded in the case.
+
 The inspection DB is intentionally new (`inspection.db`). Old consultation data
 in `app.db` is left untouched and is never imported into inspection records.
 """
@@ -43,6 +46,7 @@ def initialize(path: Path | None = None) -> None:
         db.execute("""CREATE TABLE IF NOT EXISTS inspections (
             id TEXT PRIMARY KEY,
             case_no TEXT NOT NULL UNIQUE,
+            garment_id TEXT NOT NULL,
             ruleset_json TEXT NOT NULL,
             status TEXT NOT NULL,
             advice_json TEXT,
@@ -53,6 +57,7 @@ def initialize(path: Path | None = None) -> None:
         db.execute("""CREATE TABLE IF NOT EXISTS evidence (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             inspection_id TEXT NOT NULL REFERENCES inspections(id),
+            garment_id TEXT NOT NULL,
             view TEXT NOT NULL CHECK(view IN ('front','back')),
             quality TEXT NOT NULL CHECK(quality IN ('clear','blurry','partial','unclear')),
             summary TEXT NOT NULL,
@@ -74,6 +79,26 @@ def initialize(path: Path | None = None) -> None:
             archived_at TEXT NOT NULL
         )""")
         db.execute("CREATE INDEX IF NOT EXISTS idx_inspections_updated ON inspections(updated_at DESC)")
+        # Older inspection DBs predate garment binding. They are never silently
+        # treated as same-garment evidence: every legacy row gets an orphan mark
+        # and stays blocked from confirmation until reviewed/migrated explicitly.
+        columns = {r["name"] for r in db.execute("PRAGMA table_info(inspections)")}
+        evidence_columns = {r["name"] for r in db.execute("PRAGMA table_info(evidence)")}
+        if "garment_id" not in evidence_columns:
+            # Legacy photo rows never recorded which physical garment they came from.
+            db.execute("ALTER TABLE evidence ADD COLUMN garment_id TEXT NOT NULL DEFAULT 'legacy-unbound'")
+        if "garment_id" not in columns:
+            db.execute("ALTER TABLE inspections ADD COLUMN garment_id TEXT NOT NULL DEFAULT ''")
+            db.execute("UPDATE inspections SET garment_id='legacy-unbound'")
+            db.execute("""UPDATE inspections SET status='manual_review',
+                advice_json=json_set(COALESCE(advice_json,'{}'),
+                    '$.advice','manual_review','$.label','转人工现场复核',
+                    '$.summary','历史案卷未绑定样衣，正背面同件关系无法核对。转人工现场复核，不能在工作台确认出单。',
+                    '$.next_step','由质检员核对实物或按企业流程处理。',
+                    '$.can_confirm',json('false'),
+                    '$.identity_ok',json('false'),
+                    '$.identity_message','历史案卷（旧版无样衣绑定记录）不能证明正背面来自同一件成衣。')
+                WHERE status IN ('collecting','awaiting_confirmation')""")
 
 
 def _loads(raw: str | None) -> Any:
@@ -82,7 +107,7 @@ def _loads(raw: str | None) -> Any:
 
 def _evidence_row(row: sqlite3.Row) -> dict[str, Any]:
     return {
-        "id": row["id"], "view": row["view"], "quality": row["quality"],
+        "id": row["id"], "garment_id": row["garment_id"], "view": row["view"], "quality": row["quality"],
         "summary": row["summary"], "defects": json.loads(row["defects_json"]),
         "note": row["note"], "original_name": row["original_name"],
         "stored_name": row["stored_name"], "mime": row["mime"], "size_bytes": row["size_bytes"],
@@ -96,8 +121,8 @@ def _case_from_row(db: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
     report = db.execute("SELECT report_no FROM reports WHERE inspection_id=?", (row["id"],)).fetchone()
     rows = db.execute("SELECT * FROM evidence WHERE inspection_id=? ORDER BY id", (row["id"],)).fetchall()
     return {
-        "id": row["id"], "case_no": row["case_no"], "status": row["status"],
-        "ruleset": json.loads(row["ruleset_json"]),
+        "id": row["id"], "case_no": row["case_no"], "garment_id": row["garment_id"],
+        "status": row["status"], "ruleset": json.loads(row["ruleset_json"]),
         "advice": _loads(row["advice_json"]), "confirmation": _loads(row["confirmation_json"]),
         "evidence": [_evidence_row(e) for e in rows],
         "report_no": report["report_no"] if report else None,
@@ -117,7 +142,28 @@ def get_by_case_no(case_no: str, path: Path | None = None) -> dict[str, Any] | N
         return _case_from_row(db, row) if row else None
 
 
-def create_case(ruleset: dict[str, Any], path: Path | None = None) -> dict[str, Any]:
+class GarmentIdentityError(ValueError):
+    """Raised when a case is not bound to a real teaching garment or a photo's garment differs."""
+
+
+GARMENT_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+
+def garment_code(garment_id: str) -> str:
+    """Teaching label printed on the inner neck label: ``SH-101-A`` etc."""
+    return f"SH-101-{garment_id.upper()}"
+
+
+def validate_garment_id(garment_id: Any) -> str:
+    if not isinstance(garment_id, str) or not garment_id or garment_id != garment_id.strip():
+        raise GarmentIdentityError("必须为此案卷绑定一件具体样衣（例如 A、B、T），不能只绑定到款号。")
+    if len(garment_id) > 12 or any(c not in GARMENT_LETTERS for c in garment_id.upper()):
+        raise GarmentIdentityError("样衣件号无效：应为单个字母 A–Z（不含易混的 I、O）或合法件号。")
+    return garment_id.upper()
+
+
+def create_case(ruleset: dict[str, Any], garment_id: str, path: Path | None = None) -> dict[str, Any]:
+    """Create a case bound to one physical garment. A batch/style number is never enough."""
+    garment = validate_garment_id(garment_id)
     now = utcnow()
     day = datetime.now(timezone.utc).strftime("%Y%m%d")
     with connect(path) as db:
@@ -126,8 +172,8 @@ def create_case(ruleset: dict[str, Any], path: Path | None = None) -> dict[str, 
             case_no = f"ZJ-{day}-{case_id[:6].upper()}"
             try:
                 db.execute(
-                    "INSERT INTO inspections(id,case_no,ruleset_json,status,created_at,updated_at) VALUES(?,?,?,?,?,?)",
-                    (case_id, case_no, json.dumps(ruleset, ensure_ascii=False), "collecting", now, now),
+                    "INSERT INTO inspections(id,case_no,garment_id,ruleset_json,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
+                    (case_id, case_no, garment, json.dumps(ruleset, ensure_ascii=False), "collecting", now, now),
                 )
                 break
             except sqlite3.IntegrityError as exc:
@@ -140,9 +186,16 @@ def create_case(ruleset: dict[str, Any], path: Path | None = None) -> dict[str, 
 
 def record_attempt(
     case_id: str, view: str, observation: dict[str, Any], *, ruleset: dict[str, Any],
-    metadata: dict[str, Any], retrieval: dict[str, Any] | None = None, path: Path | None = None,
+    metadata: dict[str, Any], garment_id: str | None = None, retrieval: dict[str, Any] | None = None,
+    path: Path | None = None,
 ) -> tuple[dict[str, Any], int]:
     """Atomically add an attempt only to a collecting case and a missing view.
+
+    ``garment_id`` is the garment identity declared for the submitted photo
+    (from the teaching sample it came from, or the operator's binding for a
+    local photo). It must equal the garment the case is bound to; a mismatch is
+    rejected BEFORE any evidence row is written, so a wrong-garment photo can
+    never complete coverage or make the case confirmable.
 
     Rules are re-evaluated from the persisted evidence inside the transaction.
     The model's observation never writes a final disposition or report.
@@ -157,6 +210,18 @@ def record_attempt(
             raise CaseConflict("该检验已归档出单，不能追加照片或重新判定。")
         if row["status"] != "collecting":
             raise CaseConflict("当前已形成判定建议，不能追加或替换照片；请质检员核对确认，或按人工现场复核流程处理。")
+        bound = row["garment_id"]
+        submitted = (garment_id or "").strip().upper() if isinstance(garment_id, str) else ""
+        if not bound or bound == "legacy-unbound" or not bound:
+            raise CaseConflict("该案卷未绑定具体样衣，无法核对正面与背面是否同一件；请新建并绑定样衣的案卷。")
+        if not submitted:
+            raise GarmentIdentityError(f"请声明照片所属的成衣件号（本案卷绑定样衣 {bound}），无法确认同一件的照片不能入库。")
+        if submitted != bound.upper():
+            raise GarmentIdentityError(
+                f"正背面必须来自同一件样衣：本案卷绑定样衣 {bound}（内领标 {garment_code(bound)}），"
+                f"但所提交照片属于样衣 {submitted}。该照片未入库、不计入有效证据，也不能进入人工确认；"
+                f"请补拍样衣 {bound} 对应视角的照片，或另建案卷重新绑定样衣 {submitted}。"
+            )
         # Re-validate at the persistence boundary too: unusable photos cannot carry
         # guessed defects into the case, even if a caller bypassed the LLM validator.
         observation = validate_observation(observation)
@@ -167,9 +232,9 @@ def record_attempt(
         ).fetchone():
             raise CaseConflict("该视角已有一次质量不足的照片，请先重拍新照片；同一照片不会重复入库。")
         cursor = db.execute(
-            """INSERT INTO evidence(inspection_id,view,quality,summary,defects_json,note,original_name,stored_name,
-               mime,size_bytes,sha256,observation_model,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (case_id, view, observation["quality"], observation["summary"],
+            """INSERT INTO evidence(inspection_id,garment_id,view,quality,summary,defects_json,note,original_name,stored_name,
+               mime,size_bytes,sha256,observation_model,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (case_id, submitted, view, observation["quality"], observation["summary"],
              json.dumps(observation["defects"], ensure_ascii=False), metadata.get("note", ""),
              metadata["original_name"], metadata["stored_name"], metadata["mime"], metadata["size_bytes"],
              metadata["sha256"], metadata.get("observation_model", ""), now),
@@ -177,7 +242,10 @@ def record_attempt(
         attempt_id = int(cursor.lastrowid)
         evidence = [dict(r) | {"defects": json.loads(r["defects_json"])} for r in db.execute(
             "SELECT * FROM evidence WHERE inspection_id=? ORDER BY id", (case_id,)).fetchall()]
-        advice = evaluate_advice(ruleset, evidence)
+        advice = evaluate_advice(ruleset, evidence, garment_id=bound)
+        if not advice.get("identity_ok", True):
+            # Defensive: every persisted row already matched the bound garment.
+            raise CaseConflict("正背面证据未通过同件校验，不能形成可确认出单的建议。")
         # Retrieval is supplementary and never changes the advice. Use it only
         # if the graph computed it for this exact deterministic verdict.
         if retrieval:
@@ -205,15 +273,15 @@ def list_cases(*, query: str = "", status: str = "", limit: int = 100, path: Pat
             counts[r["status"]] = r["n"]
         # Initial counts are global. Filtered result count is returned as `total`.
         rows = db.execute(
-            """SELECT i.id, i.case_no, i.status, i.created_at, i.updated_at, i.advice_json, i.confirmation_json,
+            """SELECT i.id, i.case_no, i.garment_id, i.status, i.created_at, i.updated_at, i.advice_json, i.confirmation_json,
                       i.ruleset_json, r.report_no,
                       (SELECT COUNT(*) FROM evidence e WHERE e.inspection_id=i.id AND e.quality='clear') AS valid_count,
                       (SELECT COUNT(*) FROM evidence e WHERE e.inspection_id=i.id) AS attempts
                FROM inspections i LEFT JOIN reports r ON r.inspection_id=i.id
                WHERE (?='' OR i.status=?) AND (i.case_no LIKE ? OR
-                     COALESCE(i.confirmation_json,'') LIKE ? OR COALESCE(r.report_no,'') LIKE ?)
+                     i.garment_id LIKE ? OR COALESCE(i.confirmation_json,'') LIKE ? OR COALESCE(r.report_no,'') LIKE ?)
                ORDER BY i.updated_at DESC, i.rowid DESC LIMIT ?""",
-            (status, status, needle, needle, needle, limit),
+            (status, status, needle, needle, needle, needle, limit),
         ).fetchall()
     items = []
     for row in rows:
@@ -221,7 +289,9 @@ def list_cases(*, query: str = "", status: str = "", limit: int = 100, path: Pat
         advice = _loads(row["advice_json"]) or {}
         confirmation = _loads(row["confirmation_json"])
         items.append({
-            "id": row["id"], "case_no": row["case_no"], "status": row["status"],
+            "id": row["id"], "case_no": row["case_no"], "garment_id": row["garment_id"],
+            "garment_code": garment_code(row["garment_id"]) if row["garment_id"] not in ("", "legacy-unbound") else None,
+            "status": row["status"],
             "created_at": row["created_at"], "updated_at": row["updated_at"],
             "order": rules["order"], "advice": advice.get("advice"), "advice_label": advice.get("label"),
             "summary": advice.get("summary", "已受理，等待提交第一张取证照片。"),
@@ -253,6 +323,8 @@ def confirm_case(
             raise CaseConflict("该案卷需转人工现场复核，当前工作台不能直接确认出单。")
         if row["status"] != "awaiting_confirmation" or not advice.get("can_confirm"):
             raise CaseConflict("当前证据尚未形成可确认的建议，不能出单。")
+        if not advice.get("identity_ok") or not row["garment_id"] or row["garment_id"] == "legacy-unbound":
+            raise CaseConflict("正背面同件校验未通过或案卷未绑定样衣，不能确认出单；请转人工现场复核或新建绑定样衣的案卷。")
         if decision not in DECISIONS:
             raise ValueError("实际处置只能是返工、降级或放行。")
         name, explanation = confirmer.strip(), reason.strip()

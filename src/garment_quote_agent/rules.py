@@ -105,15 +105,51 @@ def _rule_brief(rule: dict[str, Any]) -> dict[str, str]:
 
 def evaluate_advice(
     ruleset: dict[str, Any], evidence: list[dict[str, Any]], retrieval: dict[str, Any] | None = None,
+    *, garment_id: str | None = None,
 ) -> dict[str, Any]:
     """Apply the documented gates and rules to persisted evidence rows.
 
     `evidence` contains only stored attempts, each with view, quality, defects.
     Invalid attempts never reach the observation branch. No model output or text
     note can override a rule; only a human decision is recorded separately.
+
+    ``garment_id`` is the physical sample this case is bound to. Every attempt,
+    including invalid quality photos, must carry that same identity. If binding
+    is supplied or any row already carries a garment id, identity is a hard gate:
+    a missing, legacy or different identity never produces a disposition and
+    never unlocks human confirmation. Pure rule-table tests that pass neither
+    keep the legacy rule-only semantics.
     """
     lk = lookups(ruleset)
     views = [v["id"] for v in ruleset["views"]]
+    identity_enforced = garment_id is not None or any("garment_id" in e for e in evidence)
+    bound = (garment_id or "").strip().upper() if isinstance(garment_id, str) else ""
+    valid_bound = bool(bound) and bound not in {"LEGACY-UNBOUND"}
+    identity_ok = True
+    identity_message = ""
+    if identity_enforced:
+        mismatched = sorted({str(e.get("garment_id") or "（未绑定）").upper() for e in evidence
+                             if str(e.get("garment_id") or "").strip().upper() != bound})
+        identity_ok = valid_bound and not mismatched
+        if identity_ok:
+            identity_message = f"正、背面取证均绑定样衣 {bound}（内领标 {ruleset['order']['style_no']}-{bound}）。"
+        else:
+            identity_message = ("正、背面照片未能证明来自同一件样衣，不形成处置建议。请转人工现场复核，或新建绑定该样衣的案卷。"
+                                if mismatched else "历史案卷或未绑定样衣的案卷不能核对正、背面同件关系，不形成处置建议；请新建绑定具体样衣的案卷。")
+        if not identity_ok:
+            id_rule = _rule_brief(lk["rules"]["ID-01"])
+            return {
+                "advice": "manual_review", "label": ADVICE_LABELS["manual_review"],
+                "summary": "同件取证校验未通过：" + identity_message,
+                "next_step": "转人工现场复核，或为具体样衣新建案卷并只提交该件样衣的正面、背面照片；本工作台不能确认出单。",
+                "rule_ids": [id_rule["id"]], "rules": [id_rule],
+                "evidence_complete": False, "missing_views": [], "missing_view_labels": [],
+                "can_confirm": False, "ruleset": ruleset["ruleset"],
+                "identity_ok": False, "identity_message": identity_message,
+                "retrieval": {"status": "not_needed", "cards": [],
+                              "message": "同件取证校验未通过，不提供处置规则卡；请核对实物件号。"},
+                "notice": ruleset["notice"],
+            }
     valid = {e["view"] for e in evidence if e.get("quality") == "clear"}
     missing = [v for v in views if v not in valid]
     invalid_attempted = [v for v in views if any(e["view"] == v and e.get("quality") != "clear" for e in evidence)]
@@ -195,7 +231,7 @@ def evaluate_advice(
                 next_step = lk["dispositions"]["release"]["next"]
     if not triggered:  # defensive: every outcome must carry an explicit rule reason
         triggered = [_rule_brief(lk["rules"]["EVI-01"])]
-    can_confirm = complete and advice in DECISIONS
+    can_confirm = complete and advice in DECISIONS and identity_ok
     return {
         "advice": advice,
         "label": ADVICE_LABELS[advice],
@@ -207,6 +243,8 @@ def evaluate_advice(
         "missing_views": missing,
         "missing_view_labels": [lk["views"][v] for v in missing],
         "can_confirm": can_confirm,
+        "identity_ok": identity_ok,
+        "identity_message": identity_message,
         "ruleset": ruleset["ruleset"],
         "retrieval": retrieval or {"status": "pending", "message": "尚未检索规则知识。"},
         "notice": ruleset["notice"],
@@ -241,10 +279,30 @@ def present_case(case: dict[str, Any], archived: bool = False) -> dict[str, Any]
         "can_confirm": False, "ruleset": rs["ruleset"], "notice": rs["notice"],
         "retrieval": {"status": "not_needed", "cards": [], "message": "当前待补证，不检索处置规则卡。"},
     }
+    gid = case.get("garment_id") or ""
+    bound_ok = bool(gid) and gid != "legacy-unbound"
+    garment_code = f"{rs['order']['style_no']}-{gid}" if bound_ok else None
+    # Defensive repair for legacy rows migrated before this rule existed: a
+    # pre-binding case must always present as the identity gate, never as a
+    # confirmable disposition. Archived payloads keep their historical snapshot.
+    if not archived and not bound_ok and case.get("status") in ("manual_review", "awaiting_confirmation", "collecting"):
+        id_rule = _rule_brief(lk["rules"]["ID-01"])
+        case = {**case, "status": "manual_review", "advice": {
+            "advice": "manual_review", "label": ADVICE_LABELS["manual_review"],
+            "summary": "同件取证校验未通过：历史案卷没有绑定具体样衣，不能证明正、背面来自同一件成衣，不形成处置建议。",
+            "next_step": "转人工现场复核，或为具体样衣新建案卷并重新取证；本工作台不能确认出单。",
+            "rule_ids": ["ID-01"], "rules": [id_rule], "evidence_complete": False,
+            "missing_views": [], "missing_view_labels": [], "can_confirm": False,
+            "identity_ok": False, "identity_message": "历史案卷未绑定具体样衣，正背面同件关系无法核对。",
+            "ruleset": rs["ruleset"], "notice": rs["notice"],
+            "retrieval": {"status": "not_needed", "cards": [], "message": "同件取证校验未通过，不提供处置规则卡。"},
+        }}
+        advice = case["advice"]
     evidence = []
     for item in case.get("evidence", []):
         evidence.append({
             **item,
+            "garment_code": f"{rs['order']['style_no']}-{item['garment_id']}" if item.get("garment_id") and item["garment_id"] != "legacy-unbound" else None,
             "view_label": lk["views"].get(item["view"], item["view"]),
             "quality_label": lk["quality"].get(item["quality"], item["quality"]),
             "defects": [
@@ -265,6 +323,7 @@ def present_case(case: dict[str, Any], archived: bool = False) -> dict[str, Any]
         missing = [v["id"] for v in rs["views"] if v["id"] not in valid]
     return {
         **case, "evidence": evidence, "advice": advice, "ruleset": rs,
+        "garment_code": garment_code, "identity_ok": bound_ok,
         "order": rs["order"], "garment": rs["garment"], "status_label": STATUS_LABELS.get(case["status"], case["status"]),
         "views": rs["views"], "missing_views": missing,
         "dispositions": rs["dispositions"], "notice": rs["notice"],
