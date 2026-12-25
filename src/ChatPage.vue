@@ -1,11 +1,104 @@
+<template>
+  <div class="chat-page">
+    <main id="top" class="chat-main" :class="{ 'is-conversing': isActive }">
+      <header class="consult-head">
+        <div class="consult-head-copy">
+          <RouterLink to="/" class="back-home"><ArrowLeft :size="14" aria-hidden="true" /><span>返回首页</span></RouterLink>
+          <div class="eyebrow"><span class="eyebrow-line"></span> YOUR TEXTILE CONSULTATION</div>
+          <h1>面料顾问<span>。</span></h1>
+          <p>把看到的、担心的都说出来，我们从一条线索开始。</p>
+        </div>
+        <div class="consult-head-side">
+          <div class="desk-status" role="status" :title="embeddingDetail" :aria-label="`${embeddingLabel}。${embeddingDetail}`">
+            <span class="status-orbit"><span :class="embeddingState === 'reachable' ? 'online' : embeddingState === 'checking' ? 'checking' : embeddingState === 'unconfigured' ? 'unknown' : 'offline'"></span></span>
+            <span><strong>{{ embeddingLabel }}</strong><small>每一项建议，都尽量有据可查</small></span>
+          </div>
+          <div class="consult-head-actions">
+            <RouterLink to="/history" class="head-text-link">咨询档案 <ArrowUpRight :size="14" aria-hidden="true" /></RouterLink>
+            <button v-if="isActive" type="button" class="reset-button" :disabled="busy" @click="startNewSession"><Plus :size="14" aria-hidden="true" /> 新对话</button>
+          </div>
+        </div>
+      </header>
+
+      <section class="chat-workspace" :class="{ 'is-active': isActive }" aria-label="面料咨询对话" @dragover.prevent @drop.prevent="onDrop">
+        <div ref="thread" class="chat-transcript" role="log" aria-label="咨询消息" aria-live="polite" tabindex="0" :aria-busy="busy">
+          <section v-if="!isActive" class="chat-welcome" aria-label="开始一段新对话">
+            <div class="welcome-copy">
+              <div class="welcome-seal" aria-hidden="true"><span class="welcome-seal-rings"></span><span class="welcome-seal-glyph">织</span></div>
+              <span class="welcome-kicker">从一件具体的事开始</span>
+              <h2>今天，想了解<br><em>哪件衣物？</em></h2>
+              <p>说说你的穿着场景、预算或顾虑。<br class="welcome-copy-break">也可以附上一张商品图或洗护标，让问题更具体。</p>
+              <div class="starter-list" aria-label="试着这样问">
+                <span class="starter-label">可以这样开始</span>
+                <button v-for="(suggestion, index) in suggestions" :key="suggestion" type="button" class="starter-row" :disabled="busy" @click="startSuggestion(suggestion)">
+                  <span class="starter-index">{{ String(index + 1).padStart(2, '0') }}</span>
+                  <span class="starter-text">{{ suggestion }}</span>
+                  <ArrowUpRight :size="17" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+            <aside class="welcome-guide" aria-label="咨询流程与边界">
+              <div class="guide-art" aria-hidden="true"><span>织</span><i></i></div>
+              <span class="welcome-guide-kicker">HOW WE TALK ABOUT FABRIC</span>
+              <h3>先问清，<br>再说清。</h3>
+              <ol class="guide-steps">
+                <li><span>01</span><div><strong>说清问题</strong><p>描述衣物、穿着场景，或你的预算。</p></div></li>
+                <li><span>02</span><div><strong>补全线索</strong><p>成分或洗护标签不清楚时，可以补图追问。</p></div></li>
+                <li><span>03</span><div><strong>对照依据</strong><p>展开本轮知识卡，核对出处与不确定项。</p></div></li>
+              </ol>
+              <p class="guide-note"><ShieldCheck :size="15" aria-hidden="true" /><span>照片不能证明纤维成分或真伪。看不清的地方，我们会直说。</span></p>
+            </aside>
+          </section>
+
+          <div v-else class="transcript-inner">
+            <div v-if="turns.length" class="transcript-head">
+              <div class="transcript-title"><span>CONVERSATION · 本次对话</span><strong>{{ sessionTitle }}</strong></div>
+              <span class="conversation-count">共 {{ turns.length }} 轮</span>
+            </div>
+            <ConversationTurn v-for="(turn, index) in turns" :key="turn.id" :turn="turn" :index="index" />
+            <article v-if="pending" class="zc-turn zc-pending-turn" :aria-label="`第 ${turns.length + 1} 轮对话，正在等待回复`">
+              <div class="zc-user-row"><div class="zc-user-bubble"><div class="zc-user-caption"><span>你的提问</span><small>第 {{ turns.length + 1 }} 轮</small></div><p class="zc-user-text">{{ pending.text }}</p><span v-if="pending.imageName" class="zc-image-note"><FileImage :size="14" aria-hidden="true" />随本轮上传：{{ pending.imageName }}</span></div></div>
+              <div class="zc-assistant-row"><div class="zc-assistant-mark" aria-hidden="true">织</div><div class="zc-assistant-column"><section class="zc-answer-card zc-thinking" aria-live="polite"><div class="thinking-visual" aria-hidden="true"><span></span><span></span><span></span></div><div><strong>正在整理面料线索</strong><p>理解图片与描述 · 检索知识卡 · 整理建议</p></div><LoaderCircle :size="18" class="spin thinking-spin" aria-hidden="true" /></section></div></div>
+            </article>
+          </div>
+        </div>
+
+        <div class="chat-composer">
+          <form class="composer-form" @submit.prevent="submit">
+            <div class="composer-box">
+              <label class="sr-only" for="question">我想了解</label>
+              <textarea id="question" ref="question" v-model="message" name="message" maxlength="6000" rows="1" placeholder="说说面料、衣物或预算…" :readonly="busy" @keydown.meta.enter.prevent="submit" @keydown.ctrl.enter.prevent="submit"></textarea>
+              <div v-if="image" class="image-preview"><img :src="previewUrl" :alt="image.name"><div class="preview-info"><FileImage :size="16" aria-hidden="true" /><span><strong>{{ image.name }}</strong><small>{{ (image.size / 1024 / 1024).toFixed(2) }} MB · 图片已就绪</small></span></div><button class="remove-image" type="button" aria-label="移除图片" :disabled="busy" @click="chooseImage()"><X :size="16" aria-hidden="true" /></button></div>
+              <div class="composer-toolbar">
+                <div class="composer-attachments">
+                  <button type="button" class="attach-button" :disabled="busy" title="支持 JPG / PNG / WEBP / GIF，≤ 8 MB" @click="uploadInput?.click()"><ImagePlus :size="17" aria-hidden="true" /><span>添加图片</span><small>选填</small></button>
+                  <input ref="uploadInput" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden @change="onFileChange">
+                </div>
+                <div class="composer-submit-area">
+                  <span class="textarea-meta"><span class="send-hint"><span class="keyboard-key">⌘</span> + Enter</span><span aria-hidden="true">{{ message.length }} / 6000</span></span>
+                  <button class="submit-button" type="submit" :disabled="!canSubmit"><span>{{ busy ? '正在整理线索…' : isActive ? '发送追问' : '开始对话' }}</span><LoaderCircle v-if="busy" :size="17" class="spin" aria-hidden="true" /><ArrowUpRight v-else :size="18" aria-hidden="true" /></button>
+                </div>
+              </div>
+            </div>
+            <div v-if="error" class="error-banner" role="alert"><CircleHelp :size="16" aria-hidden="true" /><span>{{ error }}<small v-if="retryHint && message.trim()">草稿已保留，可检查后重试。</small></span></div>
+            <div class="composer-foot"><span><ShieldCheck :size="13" aria-hidden="true" /> 图片只用于本次分析，重要成分与洗护信息请以标签原文为准。</span><span>JPG / PNG / WEBP · ≤ 8 MB</span></div>
+          </form>
+        </div>
+      </section>
+    </main>
+  </div>
+</template>
+
+
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
-  ArrowUpRight, Check, CircleHelp, FileImage, Leaf, LoaderCircle,
-  RotateCcw, ShieldCheck, Sparkles, SwatchBook, UploadCloud, X,
+  ArrowLeft, ArrowUpRight, CircleHelp, FileImage, ImagePlus,
+  LoaderCircle, Plus, ShieldCheck, X,
 } from 'lucide-vue-next'
 import { healthDetail, serviceState, type Health } from './health'
+import { consultationDraft } from './draft'
 import type { ConsultResponse, Turn } from './models'
 import ConversationTurn from './ConversationTurn.vue'
 
@@ -16,9 +109,9 @@ const router = useRouter()
 const sessionId = ref<string | null>(typeof route.query.session === 'string' ? route.query.session : null)
 const turns = ref<Turn[]>([])
 const sessionTitle = ref('新咨询')
-const message = ref('')
-const image = ref<File | null>(null)
-const previewUrl = ref('')
+const message = ref(consultationDraft.message)
+const image = ref<File | null>(consultationDraft.image)
+const previewUrl = ref(image.value ? URL.createObjectURL(image.value) : '')
 const busy = ref(false)
 const error = ref('')
 const retryHint = ref(false)
@@ -38,21 +131,24 @@ const uploadInput = ref<HTMLInputElement | null>(null)
 const thread = ref<HTMLElement | null>(null)
 const question = ref<HTMLTextAreaElement | null>(null)
 const canSubmit = computed(() => message.value.trim().length >= 2 && !busy.value)
-const compactComposer = computed(() => turns.value.length > 0 || pending.value !== null)
+const isActive = computed(() => turns.value.length > 0 || pending.value !== null)
 const suggestions = [
   '这件衬衫夏天通勤穿会不会闷？',
   '帮我看一下这张洗护标签',
   '预算 300 元，想买一件好打理棉衬衫',
 ]
 
+// Keep the homepage handoff alive until a request starts or a new chat opens.
+watch(message, value => { consultationDraft.message = value }, { flush: 'sync' })
+
 let mounted = true
 let requestSerial = 0
 let scrollFrame = 0
 const reduceMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
 function scrollToLatest(behavior: ScrollBehavior = 'smooth') {
-  // Own the transcript's scrollTop. Short turns settle above the composer;
-  // long answers start at the top of the reading pane so the reader can follow
-  // them in order. The page, masthead and composer never move.
+  // Only the transcript scrolls. If the whole exchange fits, sit it above the
+  // composer. Otherwise start at the top of the exchange, including the user's
+  // new question; a long answer continues below inside the reading pane.
   const region = thread.value
   if (!region) return
   cancelAnimationFrame(scrollFrame)
@@ -63,21 +159,13 @@ function scrollToLatest(behavior: ScrollBehavior = 'smooth') {
     const box = region.getBoundingClientRect()
     const turnBox = turn.getBoundingClientRect()
     const turnTop = turnBox.top - box.top + region.scrollTop
-    const turnBottom = turnBox.bottom - box.top + region.scrollTop
-    const reply = turn.querySelector<HTMLElement>('.zc-answer-card')
-    const replyBox = reply?.getBoundingClientRect()
-    const replyTop = replyBox ? replyBox.top - box.top + region.scrollTop : turnTop
-    const replyBottom = replyBox ? replyBox.bottom - box.top + region.scrollTop : turnBottom
+    const turnHeight = turnBox.height
     const inset = 14
     const room = region.clientHeight - inset * 2
-    // Align the bottom of a whole exchange when it fits. If only the answer
-    // fits, show the whole answer; if it is longer than the pane, begin at its
-    // opening and let the user scroll through the rest inside this region.
-    const target = replyBottom - replyTop > room
-      ? replyTop - inset
-      : Math.max(turnTop - inset, turnBottom - region.clientHeight + inset, replyTop - region.clientHeight + inset * 2)
-    const scrollTop = Math.max(0, Math.min(target, region.scrollHeight - region.clientHeight))
-    region.scrollTo({ top: scrollTop, behavior: reduceMotion() ? 'auto' : behavior })
+    const target = turnHeight > room
+      ? turnTop - inset
+      : Math.max(0, turnBox.bottom - box.top + region.scrollTop - region.clientHeight + inset)
+    region.scrollTo({ top: Math.max(0, Math.min(target, region.scrollHeight - region.clientHeight)), behavior: reduceMotion() ? 'auto' : behavior })
   }
   if (behavior === 'smooth' && !reduceMotion()) scrollFrame = requestAnimationFrame(apply)
   else apply()
@@ -121,9 +209,10 @@ async function loadSession(id: string) {
 
 watch(message, () => { if (error.value && !busy.value) error.value = '' })
 
-function chooseImage(file?: File) {
+function chooseImage(file?: File | null) {
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
   image.value = file ?? null
+  consultationDraft.image = image.value
   previewUrl.value = file ? URL.createObjectURL(file) : ''
   error.value = ''
 }
@@ -153,8 +242,10 @@ async function submit() {
   error.value = ''
   retryHint.value = false
   pending.value = { key: `pending-${serial}`, text, imageName: file?.name }
-  // The user turn appears immediately above the composer. Keep the draft until
-  // the request succeeds so a network/API error can be retried without retyping.
+  // Clear the handoff when this draft becomes a submitted turn. On failure the
+  // text and file are restored to the composer (and the handoff) for retry.
+  consultationDraft.message = ''
+  consultationDraft.image = null
   message.value = ''
   chooseImage()
   await nextTick()
@@ -170,17 +261,14 @@ async function submit() {
     if (!mounted || serial !== requestSerial) return
     const nextId = data.session_id || priorSession
     if (!nextId) throw new Error('没有收到会话编号，请刷新页面确认本次回答是否已保存。')
-    if (route.query.session !== nextId) await router.replace({ path: '/', query: { session: nextId } })
+    if (route.query.session !== nextId) await router.replace({ path: '/consult', query: { session: nextId } })
     if (serial !== requestSerial || !mounted) return
     const detail = await fetch(`/api/sessions/${encodeURIComponent(nextId)}`)
     const saved = detail.ok ? await detail.json() : null
     if (!mounted || serial !== requestSerial) return
     if (saved?.messages?.length) {
-      // Reload the saved turn (including cards) from the same API used by history.
       turns.value = saved.messages
     } else {
-      // The POST succeeded even if the readback failed. Never lose the answer
-      // that the server just returned; the next successful reload restores it.
       turns.value = [...turns.value, {
         id: Date.now(), turn_index: (turns.value.at(-1)?.turn_index ?? 0) + 1,
         user_text: text, assistant_text: data.answer, image_name: data.image_name ?? file?.name ?? null,
@@ -217,12 +305,11 @@ async function startNewSession() {
   error.value = ''
   retryHint.value = false
   cancelAnimationFrame(scrollFrame)
-  await router.replace('/')
+  await router.replace('/consult')
   await nextTick()
   thread.value?.scrollTo({ top: 0 })
   question.value?.focus()
 }
-
 function startSuggestion(text: string) {
   message.value = text
   nextTick(() => {
@@ -231,86 +318,5 @@ function startSuggestion(text: string) {
   })
 }
 </script>
-
-<template>
-  <div class="chat-page">
-    <main id="top" class="chat-main">
-      <header class="intro">
-        <div class="intro-copy">
-          <span class="eyebrow">面料顾问</span>
-          <h1>懂面料，也懂你的<span>选择。</span></h1>
-          <p>把看不懂的服装信息，变成更笃定的选择。</p>
-        </div>
-        <button v-if="turns.length" type="button" class="reset-button" :disabled="busy" @click="startNewSession"><RotateCcw :size="13" aria-hidden="true" />新咨询</button>
-      </header>
-
-      <section class="chat-workspace" :class="{ 'is-active': turns.length > 0 || pending }" aria-label="面料咨询对话" @dragover.prevent @drop.prevent="onDrop">
-        <div ref="thread" class="chat-transcript" role="log" aria-label="咨询消息" aria-live="polite" tabindex="0" :aria-busy="busy">
-          <div v-if="!turns.length && !pending" class="chat-welcome">
-            <div class="welcome-copy">
-              <span class="welcome-kicker">从一件具体的事开始</span>
-              <h2>今天，想了解哪件衣物？</h2>
-              <p>说说你的穿着场景、预算或顾虑，也可以附一张商品图或洗护标。</p>
-              <div class="suggestion-row" aria-label="试试这样问">
-                <button v-for="(suggestion, index) in suggestions" :key="suggestion" type="button" class="suggestion-chip" :disabled="busy" @click="startSuggestion(suggestion)">
-                  <Sparkles v-if="index === 0" :size="13" aria-hidden="true" /><Leaf v-else-if="index === 1" :size="13" aria-hidden="true" /><CircleHelp v-else :size="13" aria-hidden="true" />{{ suggestion }}
-                </button>
-              </div>
-            </div>
-            <aside class="welcome-guide" aria-label="咨询方式与边界">
-              <div class="welcome-guide-title"><SwatchBook :size="16" aria-hidden="true" /><strong>不止看见，更帮你看懂。</strong></div>
-              <ul>
-                <li><span>01</span>读懂面料成分与商品信息</li>
-                <li><span>02</span>解释洗护标识与日常打理</li>
-                <li><span>03</span>结合预算与场景比较选择</li>
-              </ul>
-              <p class="guide-note"><span>!</span>照片不能证明纤维成分或真伪。看不清的地方会明确说明待核实。</p>
-              <div class="knowledge-status" role="status" :title="embeddingDetail" :aria-label="`${embeddingLabel}。${embeddingDetail}`">
-                <span class="status-orbit"><span :class="embeddingState === 'reachable' ? 'online' : embeddingState === 'checking' ? 'checking' : embeddingState === 'unconfigured' ? 'unknown' : 'offline'"></span></span>
-                <strong>{{ embeddingLabel }}</strong>
-                <span v-if="embeddingState === 'reachable'" class="status-check"><Check :size="13" aria-hidden="true" /></span>
-              </div>
-              <p v-if="healthFailed || embeddingState === 'unreachable' || embeddingState === 'unconfigured'" class="status-detail" role="alert">{{ embeddingDetail }}</p>
-            </aside>
-          </div>
-
-          <div v-else class="transcript-inner">
-            <div v-if="turns.length" class="transcript-head">
-              <span class="transcript-title"><span>TEXTILE CONSULTATION</span><strong>{{ sessionTitle }}</strong></span>
-              <span class="conversation-count">共 {{ turns.length }} 轮咨询</span>
-            </div>
-            <ConversationTurn v-for="(turn, index) in turns" :key="turn.id" :turn="turn" :index="index" />
-            <article v-if="pending" class="zc-turn zc-pending-turn" :aria-label="`第 ${turns.length + 1} 轮对话，正在等待回复`">
-              <div class="zc-user-row"><div class="zc-user-bubble"><div class="zc-user-caption"><span>你</span><small>第 {{ turns.length + 1 }} 轮</small></div><p class="zc-user-text">{{ pending.text }}</p><span v-if="pending.imageName" class="zc-image-note"><FileImage :size="14" aria-hidden="true" />随本轮上传：{{ pending.imageName }}</span></div></div>
-              <div class="zc-assistant-row"><div class="zc-assistant-mark" aria-hidden="true">织</div><div class="zc-assistant-column"><div class="zc-assistant-line" aria-hidden="true"></div><section class="zc-answer-card zc-thinking" aria-live="polite"><div class="thinking-visual" aria-hidden="true"><span></span><span></span><span></span></div><div><strong>正在整理面料线索</strong><p>理解图片与描述 · 检索知识卡 · 整理建议</p></div><LoaderCircle :size="17" class="spin thinking-spin" aria-hidden="true" /></section></div></div>
-            </article>
-          </div>
-        </div>
-
-        <div class="chat-composer">
-          <form class="composer-form" @submit.prevent="submit">
-            <label class="sr-only" for="question">我想了解</label>
-            <div class="textarea-wrap">
-              <textarea id="question" ref="question" v-model="message" name="message" maxlength="6000" :rows="compactComposer ? 1 : 2" :placeholder="turns.length ? '继续追问，例如：那它应该怎么洗？' : '例如：想找一件夏天通勤穿的衬衫，预算 300 元以内……'" :readonly="busy" @keydown.meta.enter.prevent="submit" @keydown.ctrl.enter.prevent="submit"></textarea>
-              <div class="textarea-meta"><span class="send-hint"><span class="keyboard-key">⌘</span> + Enter 发送</span><span aria-hidden="true">{{ message.length }} / 6000</span></div>
-            </div>
-            <div v-if="image" class="image-preview"><img :src="previewUrl" :alt="image.name"><div class="preview-info"><FileImage :size="16" aria-hidden="true" /><span><strong>{{ image.name }}</strong><small>{{ (image.size / 1024 / 1024).toFixed(2) }} MB · 图片已就绪</small></span></div><button class="remove-image" type="button" aria-label="移除图片" :disabled="busy" @click="chooseImage()"><X :size="16" aria-hidden="true" /></button></div>
-            <div class="composer-actions">
-              <div class="composer-attachments" aria-label="附加图片">
-                <button type="button" class="attach-button" :disabled="busy" title="支持 JPG / PNG / WEBP / GIF，≤ 8 MB" @click="uploadInput?.click()"><UploadCloud :size="15" aria-hidden="true" />添加图片<span>选填</span></button>
-                <input ref="uploadInput" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden @change="onFileChange">
-                <span class="local-note"><ShieldCheck :size="13" aria-hidden="true" />本地记录</span>
-              </div>
-              <button class="submit-button" type="submit" :disabled="!canSubmit"><span>{{ busy ? '正在整理线索…' : turns.length ? '发送追问' : '开始咨询' }}</span><LoaderCircle v-if="busy" :size="17" class="spin" aria-hidden="true" /><ArrowUpRight v-else :size="17" aria-hidden="true" /></button>
-            </div>
-            <div v-if="error" class="error-banner" role="alert"><CircleHelp :size="15" aria-hidden="true" /><span>{{ error }}<small v-if="retryHint && message.trim()">草稿已保留，可检查后重试。</small></span></div>
-            <p class="composer-foot">图片只用于本次分析。重要成分与洗护信息，请以标签原文为准。<span>JPG / PNG / WEBP · ≤ 8 MB</span></p>
-            <div class="drop-hint" aria-hidden="true">也可以把商品或洗护标图片拖到这里</div>
-          </form>
-        </div>
-      </section>
-    </main>
-  </div>
-</template>
 
 <style src="./chat-workspace.css"></style>

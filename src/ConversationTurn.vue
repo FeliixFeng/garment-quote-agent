@@ -38,7 +38,7 @@ function budgetClass(product: Product): string {
   <article class="zc-turn" :aria-label="`第 ${index + 1} 轮对话`">
     <div class="zc-user-row">
       <div class="zc-user-bubble">
-        <div class="zc-user-caption"><span>你</span><small>第 {{ index + 1 }} 轮</small></div>
+        <div class="zc-user-caption"><span>你的提问</span><small>第 {{ index + 1 }} 轮</small></div>
         <p class="zc-user-text">{{ turn.user_text }}</p>
         <span v-if="turn.image_name" class="zc-image-note"><FileImage :size="14" aria-hidden="true" />随本轮上传：{{ turn.image_name }}</span>
       </div>

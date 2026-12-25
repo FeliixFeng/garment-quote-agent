@@ -37,8 +37,8 @@ onMounted(async () => {
           <span class="status-dot" :class="chatState === 'reachable' ? 'online' : chatState === 'checking' ? 'checking' : chatState === 'unconfigured' ? 'unknown' : 'offline'"></span>{{ chatLabel }}
         </div>
         <nav class="main-nav" aria-label="主导航">
-          <RouterLink to="/" :class="{ active: route.name === 'consult' }"><MessageCircle :size="16" />开始咨询</RouterLink>
-          <RouterLink to="/history" :class="{ active: route.name !== 'consult' }"><Clock3 :size="16" />咨询档案</RouterLink>
+          <RouterLink to="/consult" :class="{ active: route.name === 'consult' }"><MessageCircle :size="16" />开始咨询</RouterLink>
+          <RouterLink to="/history" :class="{ active: route.name === 'history' || route.name === 'history-detail' }"><Clock3 :size="16" />咨询档案</RouterLink>
         </nav>
       </div>
     </header>
