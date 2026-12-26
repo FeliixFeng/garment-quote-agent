@@ -1,77 +1,76 @@
-# 项目交接与维护说明
+# 织见 · 项目交接与维护（成衣外观质检版）
 
-> 最后整理：2026-12-24。面向后续维护者。当前是消费端图文咨询原型；[README](../README.md) 描述用户操作与边界，[真实验收报告](ACCEPTANCE-2026-12-24.md) 保留实际测试证据，[修复验证记录](FIX-VERIFICATION-2026-12-24.md) 记录验收后对误触发与三态预算的定向修复，[对话界面验收](UI-VERIFICATION-2026-12-24.md) 记录逐轮对话工作台的构建、测试、截图和未测范围。不要把早期计划当成已实现能力。
+> 更新：2026-12-26。本文是**当前实现**的交接入口。早期“消费端图文咨询”的验收与交接记录保留在 git 历史与旧文档中，仅作历史，不代表当前程序。业务定位：基础款长袖机织衬衫在缝制完成、进入包装前的**可见外观质检取证、规则建议、人工确认与处置单**；自编教学规则 `ZJ-QC-01 v1.0`，不是国家标准、行业认证或生产系统。
 
-## 1. 当前状态与业务范围
+## 1. 当前状态与材料
 
-已跑通一个本地可运行原型：咨询页与咨询档案页、文字/单张图片、多轮会话、本地知识卡检索、合成商品规则筛选、SQLite 会话与历史、服务状态探测。已做过一轮六项真实请求并记录失败与弱点，不是准确性评测或生产验收。
+- 仓库：WSL `/home/solar/code/project/garment-quote-agent`（Windows 下 `\\wsl.localhost\Ubuntu\home\solar\code\project\garment-quote-agent`）；`main` 跟踪公开仓库 [FeliixFeng/garment-quote-agent](https://github.com/FeliixFeng/garment-quote-agent)。
+- 核验时 HEAD 为 `671f14a`（单件绑定，领先 `origin/main` 2 个提交）；**2026-12-26 的同件身份修复、文档与验收记录尚未提交/推送**，以实际 `git status` / `git log` 为准。不把旧提交或未提交工作区写成已上线版本。
+- 可运行交付：FastAPI + LangGraph 后端、Vue 3/Vite 前端、SQLite 持久化；当前本地 uvicorn 在 `0.0.0.0:8765` 提供服务，隔离验收用 `127.0.0.1:8767`，两者独立。
+- 文档地图：[README](../README.md)（问题、流程、操作、上下游、API）· [设计契约](INSPECTION-DESIGN.md)（v1.0 原文 + 2026-12-26 实施对照）· [真实模型冒烟](ACCEPTANCE-2026-12-26.md) · [界面验收](UI-VERIFICATION-2026-12-26.md) · [同件身份修复记录](FIX-VERIFICATION-2026-12-26.md)。2026-12-24 三份消费顾问验收/修复/界面文档为历史。
 
-**重要范围沿革**：最初设计是“成衣工艺单审查与成本报价”，曾计划对基础 T 恤询单做数值报价、人工确认、草稿报告，使用 Jinja 模板。实际远端提交 `a8fdea3` 改成了“织见”消费顾问；保留的不是旧报价代码。仓库名和 Python 包名仍为 `garment-quote-agent` / `garment_quote_agent`。旧计划的版本化成本、Decimal 算价、审批/检查点、报告导出不属于本版实现，不应当作本轮承诺；不能为履行旧命名而回复编造价格。
-
-## 2. 结构与数据流
-
-- `src/ChatPage.vue`、`src/HistoryPage.vue`：Vue 页面及交互；`src/App.vue`、`src/router.ts`、`src/main.ts`、`src/style.css` 为外壳、路由和样式。`ChatPage` 用 `chat-workspace.css` 将首页标题压为紧凑页头、固定输入区并将滚动限制在对话区；`HistoryPage` 保持原样式，不改为逐轮工作台。
-- `src/ConversationTurn.vue` / `citations.ts` / `models.ts`：每轮问答独立渲染；Markdown 经 DOMPurify 清理后插入已转义的引用上标。将模型 `[citation:…]` 与旧记录的本轮裸卡号转换为首次出现顺序编号，重复引用沿用同号；未知本轮来源保留编号并提示缺失。每轮 `knowledge` 仅放回答下默认关闭的 `<details>`，无命中保留空说明；商品卡显示 `预算内／超出预算／未提供预算上限`。引用格式由模型输出决定，不验证实际语义。测试在 `tests/frontend/citations.test.ts`，用 `npm run test:frontend` 运行；没有独立 Vue 组件测试库。
-- `src/health.ts`：服务状态到前端标签/错误/时间的映射，不发起网络请求；`/api/health` 返回 `chat`/`embedding` 兼容布尔值及分别的状态、模型与错误。
-- `src/garment_quote_agent/main.py`：FastAPI 路由、图片验证、LangGraph 组装与静态托管。构建产物目录 `static/dist`，FastAPI `/assets` 暴露构建资源，其余非 API 页面回退 index；产物由构建生成且不入 Git。
-- `services.py`：OpenAI 兼容聊天请求，最多带最近 8 条历史消息，用户消息中可附检索卡与当前图像。图像 base64 编码传入当次调用，不写数据库。健康探测聊天与 Embedding 分别可在超时内返回失败；当前最多 15 秒、缓存 60 秒、并发共享同一探测任务。`embed_texts` 拒绝数量维度异常、非有限或全零向量。
-- `rag.py` / `knowledge.py`：知识表为空时首次检索用种子 `data/knowledge.json` 的标题和正文生成 Embedding 并替换全表（12 张）；查询文字向量化，在 SQLite 加载全部向量并做余弦 Top 3。当前按整个知识表字符串存 JSON 向量，不建 ANN 索引、reranker 或独立向量数据库，不记录向量模型版本到表内；换模型时需重建/清空该表并避免混入不同维度。当前只在接口可用时灌入；没有独立增量迁移工具。
-- `catalog.py` + `data/products.json`：4 个合成衬衫商品和固定词表/预算规则。`compare_products_node` 调用 `_product_search_request` 做有限词法门控，不是通用意图分类器，不做图片匹配；普通材质/洗护/渠道问答不触发合成推荐，T1/T4 这类误触发已用定向回归测试覆盖。无预算 `None` 时输出 `budget_status="not_provided"`，`over_budget=false` 仅为兼容字段，答复与商品卡明确说“未提供预算上限”。
-- `storage.py`：SQLite 标准库，初始化和旧记录迁移、会话、咨询和档案读取。一轮保存文字、答题、文件名、知识卡 JSON 和 `products_json`（筛选结果空时 `[]`；旧库自动新增该列，旧记录默认空列表），不保存图像二进制或 LangGraph 的独立检查点数据库。删除会话级联对应咨询。消息历史来自本库，逐轮拼接，并无独立会话状态机。`GET /api/sessions/{id}` 每轮同时返回 `knowledge` 与 `products` 供前端还原。注意 `HistoryPage.vue` 的原样式与结构未改，仍主要展示问答；逐轮商品卡展示是在咨询页及刷新会话时。
-- `tests/`：mock 聊天/embedding 的 API、工作流、状态探测、检索向量和存储测试；`data/test-fixtures/` 三张自制 PNG 与人工观察点。
+## 2. 架构与代码地图
 
 ```text
-POST /api/consult（文字 + 当前图）
-  → 验证图片/会话，读取历史
-  → retrieve_knowledge（Embedding 失败→空知识继续）
-  → consult_model（失败→502；返回 [NEED_INFO] 或 [ADVICE] 路由）
-  → 澄清前缀结束，否则 compare_products（合成规则；可能返回空）
-  → 拼接答复，保存本轮（含 products_json），返回响应
-GET /api/sessions/{id} → 从 SQLite 读取同会话多轮
+浏览器 Vue 3 (/ 工作台、/case/:id、/cases、/rules)
+        │  /api 同源请求（开发模式 Vite 代理到 8765）
+        ▼
+FastAPI (src/garment_quote_agent/main.py)
+        │  建卷 → 提交照片 → 观察 → 规则建议 → 人工确认 → 只读处置单
+        ▼
+LangGraph StateGraph 线性三节点（inspection.py）：
+observe_photo → apply_rules → retrieve_rule_cards
+        │            │                 └─ 仅形成正式建议时取同源规则卡，仅解释，不参与处置
+        │            └─ Python 确定性规则，不采用模型打分或嵌入相似度
+        └─ 多模态模型仅输出受词表校验的可见观察 JSON
 ```
 
-## 3. 运行与验证
+- `inspection.py`：显式单智能体状态图（3 节点线性边），**不是多 Agent，也没有自主循环**。模型只“看图描述”，不做返工/降级/放行决定。
+- `services.py`：多模态观察提示、JSON 解析、Embedding 调用、健康探测；`rules.py`：观察校验、处置规则引擎、确认理由校验；`rag.py` / `knowledge.py`：规则卡同源生成与 SQLite 精确余弦 Top 3；`config.py`：环境变量/`.env`。
+- `storage.py`：SQLite 建卷、取证尝试留痕、有效证据与建议事务写入、人工确认冻结 `reports` 快照、查询、旧库迁移。图片用 `sha256` 记录内容摘要；evidence 原图落盘仅限成功观察。
+- 前端 `src/`：`WorkbenchPage.vue`（建卷、取证、观察与建议、确认、纸面处置单一页完成）、`CasesPage.vue`、`RulesPage.vue`、`EvidenceCard.vue`、`Lightbox.vue`、`garment.ts`（件号归一/样图过滤）、`ui.ts`（展示辅助）、`api.ts` / `models.ts`。**没有** `health.ts`、聊天页、`/reports/:reportNo` 或 `/records` 页面。
+- 路由（`src/router.ts`）：`/` 建卷工作台、`/case/:id` 案卷/处置单（`/case/{report_no}` 也加载已归档单）、`/cases` 检验记录、`/rules` 规则与边界，未知路径回 `/`。`GET /api/reports/{report_no}` 是归档单只读 API，不是独立页面。
 
-需要 Python 3.12+、`uv`、Node.js/npm、聊天服务 API 密钥、Ollama Embedding 模型。`.env` 从 `.env.example` 配置并保持忽略；默认 `EMBEDDING_BASE_URL=http://127.0.0.1:11434` 仅表示本机可达时的通用默认，在 WSL 调 Windows 服务时要设真实可达地址，不把私网地址提交到版本库。没有可用服务时真实咨询不能保证完成；mock 测试不等于真实效果。
+## 3. 业务状态与两道身份门
+
+- 状态：`collecting`（缺正/背清晰证据）→ `awaiting_confirmation`（正背清晰齐全，有 `rework`/`downgrade`/`release` 之一建议）→ `archived`；`manual_review`（`other`、程度/区域 `unknown`、同件校验失败）不出单、不可确认。
+- **有效证据**：`clear` 才计入正/背覆盖；`blurry`/`partial`/`unclear` 留痕为无效尝试可重拍；每视角最多一次质量不合格尝试；已有清晰证据的视角不重复采集；形成正式建议（`clear` 触发）后不能再追加；归档后不可追加或重复确认（409）。SQLite 事务保存成功尝试与图片；模型不可用/格式无效返回 502，不落库不落盘；`other`/`unknown` 是有效观察但转人工。
+- **同件绑定（声明身份）**：建卷绑定一个件号（教学样衣内领标 `SH-101-件号` 的末位单字母，排除易混 I、O）；每次证据 multipart 必须带声明 `garment_id` 且等于案卷绑定件号，错件/缺失/未绑定在调用模型、写盘之前拒绝；存储层 `record_attempt` 再次校验所有证据 `garment_id` 等于绑定件号，旧库未绑定案卷经门控转 `manual_review`，不自动补出单；已归档历史快照不改写。前端只列同件同视角教学样图。件号是单件身份，不是款号 `SH-101` 或批次。
+- **教学样图哈希闸（2026-12-26 新增，内容身份）**：`data/samples/samples.json` 明示每张自制教学图的 `sha256` 与 `size_bytes`，后端与清单/样图文件校验一致后，提交内容命中内置样图但属于其他件号或其他视角时返回 409，明确提示是哪件样图、绑定的是哪件；**在调用视觉模型前拒收，不写盘、不落库、不调用模型**。仅改文件名不能绕过（按字节哈希判定）；普通非内置照片不在此闸，仍按声明件号受理。此闸只覆盖项目自带合成样图，不是通用同款/同件视觉识别；任意真实照片仍靠质检员核对内领标并在系统声明件号。
+- **人工确认**：需 `confirmer`（自填，非认证签名）、`decision`、`reason`；改判（实际处置 ≠ 规则建议）必须填理由；降级即使采纳建议也必须填批准依据/接收用途；不满足确认前置条件或已归档 409，参数问题 422；`reports` 保存唯一单号（`ZJQC-日期-标识`）与完整快照，只读。降级去向随批准依据转降级流程；返工交返修工位并须复检（不自动派工/销项）；放行单交包装作为可见外观交接依据，不替代其他质量项目。原原型仅本地单用户，无登录/RBAC，不连接相机、MES、ERP、库存或仓储。
+
+## 4. 数据、配置与运行
+
+- 业务唯一规则来源 `data/qc_rules.json`：演示订单、观察词表、`ZJ-QC-01 v1.0` 规则、14 张同源教学规则卡（Embedding 入 SQLite `knowledge` 表，仅解释建议）。`data/samples/` 为 `tools/generate_sample_photos.py` 生成的 14 张合成教学 PNG 与清单（含每图 `sha256`/`size_bytes`/`garment_id`/`view`）。旧 `data/knowledge.json`、`data/products.json` 与消费咨询测试夹具已随迁移清理。
+- 实时答案默认 `data/runtime/inspection.db`、证据目录 `data/runtime/evidence/`（`INSPECTION_DATABASE_PATH` / `INSPECTION_EVIDENCE_DIR`，见 `.env.example`）；被忽略，不入库。旧消费者库 `data/runtime/app.db` 不读取、不改写、不导入，留作迁移前存档。照片只通过受控接口读取。
+- `.env`（真实密钥等）不读不提交、不放入文档。模型名、地址可由环境变量覆盖；当前示例默认火山方舟 OpenAI 兼容 `deepseek-v4.1-flash-1214`，Embedding 为 Ollama `qwen3-embedding:0.6b`（1024 维，实测）。Embedding 不可用只在正式建议的解释区标注“规则知识检索暂不可用”，不影响规则建议。
+- 当前常驻服务由隔离前会话以 `.venv/bin/python -m uvicorn garment_quote_agent.main:app --app-dir src --host 0.0.0.0 --port 8765` 启动，环境 `DATABASE_PATH=data/runtime/inspection.db`。**改了后端/构建产物后需重启该进程**；不要停止或清空 `data/runtime/app.db`，不要把隔离验收的临时库当成用户库。示例重启（在仓库根目录，保留用户库 env 与日志）：
 
 ```bash
-uv sync
-npm ci
-npm run build
-uv run pytest -q
-npm run test:frontend
-npm run build
-uv run uvicorn garment_quote_agent.main:app --app-dir src --host 127.0.0.1 --port 8765
+# 仅示例：先核对 ps/端口与当前工作，再替换 <old_pid>；不要杀错隔离验收服务
+kill <old_pid>
+DATABASE_PATH=data/runtime/inspection.db PYTHONUNBUFFERED=1 nohup \
+  uv run --frozen uvicorn garment_quote_agent.main:app --app-dir src --host 0.0.0.0 --port 8765 \
+  >> data/runtime/server-2026-12-26.log 2>&1 &
 ```
 
-`npm run dev` 使用 Vite `/api` 代理至 `http://127.0.0.1:8765`，需对应后端已启动；构建后单服务访问不需要 dev server。交付提交的最终 pytest 与构建结果记在提交说明/交付记录；后端测试从 28 项到 34 项，现在 **37 passed**（含每轮商品保存/旧库迁移），前端引用测试 **7 passed**，`vue-tsc -b && vite build` 成功。以上不等于真实模型验收：真实验收仍是误触发修复前的六轮快照，未为本次界面改动重调真实模型；新界面以真实库只读展示和浏览器合成响应验证记录在 [界面验收](UI-VERIFICATION-2026-12-24.md)。首次请求可能触发真实外部调用/费用；用独立 `DATABASE_PATH` 隔离验收。
+- WSL 下访问：`http://127.0.0.1:8765`；Windows 浏览器同样可访问（WSL 自动转发），若不通查 WSL IP/代理，不把服务暴露公网。开发：`npm run dev` 热更新前端（`vite.config.ts` 将 `/api` 代理到 `127.0.0.1:8765`）；修改后端需重启 uvicorn。脚本验收曾用 `/tmp/zhijian-ui-check` 的 `playwright-core` 驱动实际浏览器与 8767 隔离服务，依赖临时环境，不在仓库依赖内。
 
-## 4. 已知限制、失败证据与改动原则
+## 5. 测试与验收口径（真实、mock 分开）
 
-- 结构与模板已从原计划变更：实际 Vue + FastAPI 静态托管，Jinja 模板、旧 static JS/CSS 和 Jinja2 依赖已清退。保留 `package-lock.json` 和 `uv.lock`，生成目录、`.env`、运行数据库与验收原始记录不提交。
-- **不要由回答看似合理推断可信度**：真实验收 T1/T4 曝光了误触发与“预算内”误导，T3 要补图却未设置路由标记，引用是模型自报且可能包含未用卡。当前验收后不继续大幅改业务行为；若维护者要改，先写保留失败对照的测试。
-- 通用的图片识读能力不能由三张合成图证明；模型对真实照片/符号/多图/表格无验收。这里没有独立 OCR 或视觉质量校验。
-- RAG 种子是自编知识摘要，个别来源说明参考公开教材或 ISO 3758，未声称逐条标准核对、授权或认证；分数不等于解释可信概率。RAG/Embedding 失败时退化为空依据，但聊天可用性仍取决于外部环境。没有安全边界覆盖所有提示注入或供应商合规。
-- `needs_clarification` 只取决于模型前缀；没有强制结构化输出模式，模型格式变动会影响路由；答案或知识文本作为 chat 数据，不应被视作批准新的指令。质量检查依赖人工读答复，不是自动事实审查。
-- 图片仅当前请求，图片字节不进 SQLite/仓库；**答复、文字、命中的知识、原名文件名**仍持久化且在后续轮作为聊天上下文。上传的文件名仅取 basename、最长200，文件名不等于图片内容。MIME 和 8 MiB 限制不等于恶意文件扫描；若要公开部署，应补认证授权、速率限制、审计/数据清理、CORS/代理边界等，本版没有做。允许的格式仅 JPEG/PNG/WEBP/GIF。
-- 本地 SQLite 单进程，无生产级并发/备份/多实例协调。`/api/health` 实时性和 60 秒缓存是探测提示，不是服务 SLA；聊天只根据返回非空评估可达，不验证正确性，也不在每次用户咨询前强制阻挡服务。
-- 误触发与无预算标签已定向修复（见 [修复验证记录](FIX-VERIFICATION-2026-12-24.md)）；门控仍是有限词法规则，不是通用意图模型，仍需更多标注样例验证。真实模型没有重跑，旧答复中“预算内”等历史记录不应当作修复后的行为。
-- 没有引入重试、队列、图像落盘、自动报价、正式任务状态机或外部业务集成。别为旧名称加不必要功能；以当前交付范围为准。
+- 自动化：`uv run --frozen pytest -q`；本次修复后实测 **33 passed, 2 warnings**（FastAPI `on_event` deprecated 警告，非失败）；覆盖建卷校验、放行/改判/降级、模糊重拍、other 转人工、502 不落库、同件错件拒绝、样图哈希完整性/错件错视角 409 不调模型、改名仍拒、普通照片不被样图闸拦、旧库迁移与历史快照保护、健康探测等。模型/Embedding/数据库在测试中隔离 mock，无需真实密钥，不证明真实识读准确。
+- 前端：`npm run test:frontend` = `node --experimental-strip-types --test tests/frontend/*.test.ts`，本次 **5 passed**；只测纯函数（同件入参解析、样图过滤），无独立 Vue 组件测试库。`npm run build`（`vue-tsc -b && vite build`）必须通过并更新忽略的 `src/garment_quote_agent/static/dist/`，生产服务才加载新界面。
+- 真实模型冒烟（见 [ACCEPTANCE-2026-12-26](ACCEPTANCE-2026-12-26.md)）：仅自带合成样衣小样本；记录实际观察、建议、时延与失败/未测项。不宣传准确率、真实标准符合性或产线验收。
+- 浏览器端到端（见 [UI-VERIFICATION-2026-12-26](UI-VERIFICATION-2026-12-26.md)）：r3 实际 Chromium 对 8767 服务 49/49 checks，console_errors=0、failed_requests=0（另有 1 个预期 409 错件探测）；含真实模型取证、错件拒绝后状态不变、人工确认/改判、只读归档、打印媒体与 390px 响应式。原始记录 `data/runtime/acceptance-2026-12-26/ui-verification-r3.json` 与 `ui-accept-r3.out`，截图 `shots-r2/`，PDF `report-print.pdf`（仅浏览器打印生成，非服务端签章）。修复前错件反例 `identity-defect-probe.json` / `identity-defect-probe.py` 是缺陷证据，**不是修复通过证据**。
+- 保留历史：2026-12-24 的消费顾问验收/修复/界面文档与 `data/runtime/acceptance/` 属旧业务，不重写为质检结果。
 
-## 5. Git、提交与交付位置
+## 6. 已知限制与后续优先级
 
-- 工作仓库在 WSL 的 `/home/solar/code/project/garment-quote-agent`（Windows 下 `\\wsl.localhost\Ubuntu\home\solar\code\project\garment-quote-agent`），`main` 跟踪公开仓库 [FeliixFeng/garment-quote-agent](https://github.com/FeliixFeng/garment-quote-agent)。
-- 修复提交包括基线 `import re`、规则节点/流程回归测试、服务健康探测与前端状态文案、Vite `/api` 代理、默认 Embedding 去掉私人地址、清理旧模板并同步文档。
-- 提交后从 `git status`、`git log`、`git rev-parse HEAD`/`origin/main` 确认实际交付版本。旧计划在历史中可查，不重写已有提交掩盖变更。本地验收库/日志被忽略；公开仓库不放密钥。
-- 运行证据在 `data/runtime/acceptance/`：六轮正文、健康 JSON、旧失败与日志。这是只存在验收环境中的快照，不承诺其他机器存有同样文件；报告已写清编号、时延、分数与引用局限。模型可能变动，重测写新日期。
-
-## 6. 后续工作优先顺序
-
-1. **已完成的定向修复**：显式区分未知预算、避免“选购/棉质”等材料/护理关键词单独触发推荐、写明仅有合成展示卡片；新增普通问答与否定荐购、预算场景及三态标签的回归测试，旧真实验收保留，另开修复验证记录。T3/T5 的模型前缀与澄清路由未在本次改动范围；应继续用真实模型核实，不把已有路由单测当作本次新增覆盖。
-2. **小型标注集**：覆盖清晰/模糊/缺字段/冲突、哪些是常识哪些是事实、检索卡是否支撑答复；定义通过标准后调整提示词或模型。三张合成图不是准确率测试集，不宣称已测。
-3. **浏览器端到端与故障验证**：咨询页已通过脚本化浏览器检查（空态多视口、真实旧会话只读渲染、mock 响应多轮/失败重试/刷新及内部滚动；见 [界面验收](UI-VERIFICATION-2026-12-24.md)）。仍应在真实服务上人工测实际上传/重命名/搜索/删除/继续，不把 mock 浏览器验证算成真实模型端到端；真实连断、超时、费用与延迟也需真实服务记录。健康缓存/接口与核心流程分离已有 mock 单测，但不等同真实模型端到端验收。
-4. **隐私、安全、数据治理**：图片文件名、文字/答复、知识库使用和保留说明；若要接入真实商品、真实商户数据或部署，先补来源与授权、数据更新、认证和权限等。当前没有真实交易或企业数据。
-5. **仅在有需求时扩展**：可在不改变显式流程的前提下加入候选选择、人工确认与版本记录；不要把合成商品当真实目录，也不要由当前检索知识自动推公式或报价。模型升级后重验引用、误触发、缓存和健康行为。
+1. **真实泛化未测**：仅合成基础款衬衫；真实成衣、其他款式、复杂图案、反光褶皱、拍摄距离等未验，模型可能漏检/误检；只做可见外观，不做成分/尺寸/牢度/起球/甲醛/验针/真伪等。
+2. **身份边界**：哈希闸只认识内置样图；普通照片或改像素后的图不受此保护，件号仍是质检员声明，不能由系统证明“实际是同一件”，也无领标 OCR 自动识件。若做真实场景，优先加结构化身份采集（拍领标/条码）与人工复核，并明确数据授权。
+3. **规则与知识卡**：自编教学阈值，非国家标准核对或认证；14 张卡是解释材料，检索得分不参与处置、引用语义未自动验证；Embedding 失败降级提示。若要用于实际，需企业质量与法务确认。
+4. **产品能力**：无登录/权限/电子签名/CSRF/限流/多租户；SQLite 单进程不支持高并发/多实例/生产备份；不派工、不销项、不自动复检、不撤销/重开；照片与文字可能含工位/个人信息，按实际环境保留清理；云端模型上传前确认数据合规与费用。
+5. **交付整理**：当前工作区改动/新文档需人工审阅后提交、推送。仅当需求明确再扩展多 Agent/生产线集成；不把原型壳、合成样图或演示说成真实产线系统。
 
 ## 7. 维护记录模板
 
@@ -81,6 +80,7 @@ uv run uvicorn garment_quote_agent.main:app --app-dir src --host 127.0.0.1 --por
 实际改动/未改动项：
 测试命令及结果（自动/真实分开）：
 真实模型服务及费用边界（不写密钥）：
-失败样例、引用核对与未测项：
+失败样例、身份核对与未测项：
+服务是否重建/重启、使用哪个库：
 下一步可验收目标：
 ```
