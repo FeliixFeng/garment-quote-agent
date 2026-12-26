@@ -38,13 +38,16 @@ export const listCases = (q = '', status = '') => {
   const suffix = params.size ? `?${params.toString()}` : ''
   return request<CaseList>(`/api/inspections${suffix}`)
 }
-export const createCase = () => request<Case>('/api/inspections', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+export const createCase = (garmentId: string) => request<Case>('/api/inspections', {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ garment_id: garmentId }),
+})
 export const getCase = (id: string) => request<Case>(`/api/inspections/${encodeURIComponent(id)}`)
 export const getReport = (reportNo: string) => request<Case>(`/api/reports/${encodeURIComponent(reportNo)}`)
-export const submitEvidence = (caseId: string, view: ViewId, note: string, image: Blob, filename: string) => {
+export const submitEvidence = (caseId: string, view: ViewId, note: string, image: Blob, filename: string, garmentId: string) => {
   const form = new FormData()
   form.append('view', view)
   form.append('note', note)
+  form.append('garment_id', garmentId)
   form.append('image', image, filename)
   return request<SubmitEvidenceResponse>(`/api/inspections/${encodeURIComponent(caseId)}/evidence`, { method: 'POST', body: form })
 }

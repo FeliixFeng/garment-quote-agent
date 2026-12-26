@@ -44,7 +44,7 @@ export type OrderMeta = {
   rules: RuleDef[]
 }
 
-export type Sample = { id: string; file: string; view: ViewId; mime: string; case: string; title: string; hint: string }
+export type Sample = { id: string; file: string; view: ViewId; mime: string; case: string; title: string; hint: string; garment_id: string; garment_code: string }
 
 export type Defect = {
   type: DefectType
@@ -58,6 +58,8 @@ export type Defect = {
 
 export type Evidence = {
   id: number
+  garment_id: string
+  garment_code?: string | null
   view: ViewId
   quality: QualityId
   summary: string
@@ -91,6 +93,8 @@ export type Advice = {
   rule_ids: string[]
   rules?: RuleDef[]
   evidence_complete: boolean
+  identity_ok?: boolean
+  identity_message?: string
   missing_views?: ViewId[]
   missing_view_labels: string[]
   can_confirm: boolean
@@ -111,6 +115,9 @@ export type Confirmation = {
 export type Case = OrderMeta & {
   id: string
   case_no: string
+  garment_id: string
+  garment_code: string | null
+  identity_ok: boolean
   status: CaseStatus
   ruleset: RulesetInfo
   advice: Advice
@@ -130,6 +137,8 @@ export type Case = OrderMeta & {
 export type CaseSummary = {
   id: string
   case_no: string
+  garment_id?: string
+  garment_code?: string | null
   status: CaseStatus
   created_at: string
   updated_at: string

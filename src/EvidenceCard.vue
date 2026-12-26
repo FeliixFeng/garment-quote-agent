@@ -23,6 +23,7 @@ const clear = computed(() => props.item.quality === 'clear')
     <div class="evidence-body">
       <div class="evidence-top">
         <b>{{ item.view_label || item.view }}</b>
+        <span v-if="item.garment_id" class="chip tiny outline mono" :title="item.garment_id === 'legacy-unbound' ? '历史案卷未绑定单件' : '提交照片时声明的所属件号'">{{ item.garment_id === 'legacy-unbound' ? '历史未绑定' : `声明件号 ${item.garment_code || item.garment_id}` }}</span>
         <span class="chip tiny" :class="tone"><ImageOff v-if="!clear" :size="11" />{{ item.quality_label || item.quality }}</span>
         <span v-if="!clear" class="chip tiny outline">不计入判定</span>
         <time>{{ formatTime(item.created_at) }}</time>

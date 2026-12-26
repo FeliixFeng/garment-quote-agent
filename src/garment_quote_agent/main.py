@@ -64,6 +64,51 @@ def _sample_metadata() -> list[dict[str, Any]]:
     return items
 
 
+def _teaching_sample_catalog() -> list[dict[str, Any]]:
+    """Bundled teaching samples keyed by file content (sha256 → identity).
+
+    For these synthetic images the printed machine-readable label (and the file
+    content itself) is authoritative, unlike a real photo where the operator
+    must check the physical garment. Only files that match the manifest hash
+    are considered; any other upload is treated as a normal photo.
+    """
+    items = _sample_metadata()
+    matched: list[dict[str, Any]] = []
+    for item in items:
+        target = SAMPLES_DIR / item["file"]
+        if not target.is_file():
+            continue
+        digest = hashlib.sha256(target.read_bytes()).hexdigest()
+        if digest == item.get("sha256"):
+            matched.append({**item, "actual_sha256": digest})
+    return matched
+
+
+def _sample_identity_error(content: bytes, bound: str, view: str) -> str | None:
+    """Reject a teaching-sample photo that shows a different garment or view.
+
+    Returns a human-readable reason, or None when the content is not one of the
+    bundled samples or matches the case binding and requested view.
+    """
+    digest = hashlib.sha256(content).hexdigest()
+    sample = next((s for s in _teaching_sample_catalog() if s["actual_sha256"] == digest), None)
+    if sample is None:
+        return None
+    actual = sample["garment_id"]
+    if actual != bound:
+        return (
+            f"照片内容是教学样图「{sample['title']}」（样衣 {actual}），与本案卷绑定的样衣 {bound}"
+            f"（内领标 {garment_code(bound)}）不是同一件。照片未入库、不计入证据；"
+            f"请上传样衣 {bound} 的照片，或另建绑定样衣 {actual} 的案卷。"
+        )
+    if sample["view"] != view:
+        return (
+            f"这张教学样图是「{sample['title']}」，不是本案卷当前选择的"
+            f"{'正面全貌' if view == 'front' else '背面全貌'}。请用对应视角的同一件样衣照片。"
+        )
+    return None
+
+
 app = FastAPI(title="织见 · 成衣外观质检", version="1.0.0")
 app.mount("/assets", StaticFiles(directory=FRONTEND_DIR / "assets"), name="assets")
 
@@ -180,6 +225,9 @@ async def api_submit_evidence(
     if len(content) > MAX_IMAGE_BYTES:
         raise HTTPException(status_code=413, detail="单张照片不能超过 8 MB。")
     ext, mime = _validated_image(image, content)
+    sample_error = _sample_identity_error(content, bound.upper(), view)
+    if sample_error:
+        raise HTTPException(status_code=409, detail=sample_error)
     original_name = Path(image.filename or f"evidence.{ext}").name[:180]
     rules = _ruleset()
     try:

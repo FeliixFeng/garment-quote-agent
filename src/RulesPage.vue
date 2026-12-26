@@ -125,15 +125,15 @@ const TONE: Record<string, string> = {
         <div class="rules-intro-grid">
           <div class="rule-card">
             <div class="rc-top"><ArrowUp :size="16" color="#5e7f66" /><b>上游：缝制与成衣整理</b></div>
-            <p><b>输入：</b>完成车缝、锁眼钉扣、外观整理的约定款衬衫，以及本单正面 / 背面上传照片。</p>
-            <p><b>本环节：</b>只对清晰照片中可见异常做提示与建议。规则建议返工的，交缝制返修工位处理并复检；发现“其他异常”或无法确认程度 / 区域的转人工现场复核。不追溯断针、缝线牢度、隐蔽部位或面料成分。</p>
-            <p><b>不给上游：</b>自动索赔、责任判定、整批合格率或根因分析结论。</p>
+            <p><b>输入：</b>完成车缝、锁眼钉扣、外观整理的约定款衬衫；每条待检来料还应有可核对的单件标识（本演示用内领标上的件号 SH-101-件号），以及该件样衣的正面 / 背面照片。</p>
+            <p><b>本环节：</b>先绑定单件，再只对属于该件、清晰照片中的可见异常做提示与建议。规则建议返工的，交缝制返修工位处理并复检；发现“其他异常”、无法确认程度 / 区域，或正背面件号不一致的，转人工现场复核。不追溯断针、缝线牢度、隐蔽部位或面料成分。</p>
+            <p><b>不给上游：</b>自动索赔、责任判定、整批合格率或根因分析结论。同件校验是对“这张照片能不能算进这份案卷”的流程门控，不是自动鉴定衣物真伪或追溯实物能力的声明。</p>
           </div>
           <div class="rule-card">
             <div class="rc-top"><ArrowDown :size="16" color="#5e7f66" /><b>下游：包装、质检档案与降级流程</b></div>
             <p><b>建议放行：</b>经质检员核对实物并确认放行后，随本项可见外观检查记录交包装工序。</p>
             <p><b>建议降级：</b>须质量 / 业务明确批准可接收并写明批准依据或接收用途，才进入降级流程。系统不自动改等级、价格或库存。</p>
-            <p><b>建议返工：</b>交缝制返修工位处理，完成后必须转复检。处置单只读留痕，不直接写回 ERP / MES / WMS。</p>
+            <p><b>建议返工：</b>交缝制返修工位处理，完成后必须转复检。处置单只读留痕，并记录绑定件号与每张证据的声明件号；不直接写回 ERP / MES / WMS。</p>
           </div>
         </div>
         <div class="notice" style="margin-top:12px"><ArrowLeftRight :size="15" /><span><strong>不复用的旧业务：</strong>旧版“消费顾问”的问答、商品比较与消费咨询记录已停用，不再作为质检接口或历史数据。本项目当前只承载“成衣外观质检”一条工序链，不声称涵盖纺织服装产业链任意工序。</span></div>
@@ -149,11 +149,12 @@ const TONE: Record<string, string> = {
             </div>
           </div>
           <div style="flex:1;min-width:220px;padding-top:4px">
-            <p style="margin:0;font-size:13px;color:#48564b;line-height:1.85">{{ group[0].hint }}</p>
+            <p style="margin:0 0 3px"><span class="chip tiny outline mono">{{ group[0].garment_code || group[0].garment_id }}</span> <small class="muted">同一件样衣的两面 · 内领标印有此件号</small></p>
+            <p style="margin:0;font-size:13px;color:#48564b;line-height:1.85">{{ group.map(s => s.hint).join(' ') }}</p>
             <p class="capture-hint" style="margin-top:3px">{{ group.map(s => s.file).join(' · ') }}</p>
           </div>
         </div>
-        <div class="notice info" style="margin-top:12px"><Info :size="15" /><span><b>如何体验：</b>在工作台新建案卷 → 选正面或背面视角 → 点选对应样图（或上传自己的衬衫照片）→ 核对预览 → 点“提交照片取证”。至少需要同一组样图的正面与背面；一次只提交一张。模型调用需要真实视觉服务，失败会提示原因且不会把失败照片入库。</span></div>
+        <div class="notice info" style="margin-top:12px"><Info :size="15" /><span><b>如何体验：</b>在工作台首页填写样衣内领标上的<b>件号字母</b> → 按这件样衣新建案卷 → 选正面或背面视角 → 点选该件样衣的对应样图（或上传这件样衣的照片）→ 核对预览 → 点“提交照片取证”。样图按件号分组、每张内领标印有 SH-101-件号，案卷只列出绑定件号的那一组；A、B、T、C、R、D 各有干净的正背面，X 只有失焦正面可用于体验缺件。至少需要同一件样衣的正面与背面；一次只提交一张。模型调用需要真实视觉服务，失败会提示原因且不会把失败照片入库。</span></div>
       </section>
 
       <section class="panel panel-pad" style="margin-top:18px">

@@ -46,7 +46,7 @@ const items = computed(() => data.value?.items ?? [])
       <div>
         <div class="eyebrow">检验案卷与处置单</div>
         <h1>每一次检验，都有据可查。</h1>
-        <p class="lede">进行中的案卷可继续取证；等待确认的案卷需质检员核对实物；已归档案卷可打开只读处置单。列表支持按案卷号、确认人、处置单号搜索。</p>
+        <p class="lede">每份案卷绑定一件样衣的内领标件号；进行中的案卷可继续为这件样衣取证，等待确认的案卷需质检员核对实物，已归档案卷可打开只读处置单。列表支持按案卷号、件号、确认人、处置单号搜索。</p>
       </div>
       <div class="btn-row" style="align-self:flex-end">
         <RouterLink class="btn ghost" :to="{ name: 'home' }"><Plus :size="15" />工作台首页</RouterLink>
@@ -59,7 +59,7 @@ const items = computed(() => data.value?.items ?? [])
       </div>
       <label class="search-box">
         <Search :size="15" />
-        <input v-model="query" type="search" placeholder="案卷号 / 确认人 / 处置单号" aria-label="搜索案卷" />
+        <input v-model="query" type="search" placeholder="案卷号 / 件号 / 确认人 / 处置单号" aria-label="搜索案卷" />
         <button v-if="query" type="button" class="link-btn" style="color:#9aa092;text-decoration:none" aria-label="清空搜索" @click="query = ''"><X :size="14" /></button>
       </label>
     </div>
@@ -73,7 +73,7 @@ const items = computed(() => data.value?.items ?? [])
           <span>案卷 / 受理时间</span><span>状态</span><span>最近摘要</span><span>有效照片</span><span></span>
         </div>
         <RouterLink v-for="c in items" :key="c.id" class="case-row" :to="{ name: 'case', params: { id: c.report_no || c.id } }">
-          <div class="cr-no"><span class="mono">{{ c.report_no || c.case_no }}</span><small>{{ c.report_no ? `来源案卷 ${c.case_no} · ` : '' }}受理 {{ formatTime(c.created_at) }}</small></div>
+          <div class="cr-no"><span class="mono">{{ c.report_no || c.case_no }}</span><small><template v-if="c.garment_code"><span class="chip tiny outline mono" style="margin-right:5px">{{ c.garment_code }}</span></template><template v-else><span class="chip tiny outline" style="margin-right:5px">历史未绑定</span></template>{{ c.report_no ? `来源案卷 ${c.case_no} · ` : '' }}受理 {{ formatTime(c.created_at) }}</small></div>
           <div class="cr-status-cell"><span class="chip tiny" :class="STATUS_TONE[c.status]">{{ STATUS_LABELS[c.status] }}</span><span v-if="c.advice" class="chip tiny outline" style="margin-left:4px">{{ ADVICE_LABELS[c.advice] }}</span></div>
           <div class="cr-summary">{{ c.status === 'archived' && c.confirmation ? `人工确认：${c.confirmation.decision === 'release' ? '放行' : c.confirmation.decision === 'rework' ? '返工' : '降级'} · ${c.confirmation.confirmer}${c.confirmation.changed_from_advice ? '（改判）' : ''}` : c.summary }}</div>
           <div class="cr-time"><span class="mono">{{ c.valid_count }} / 2</span> <span class="muted">· {{ c.attempts }} 张留痕</span><br /><span class="muted" style="font-size:11px">更新 {{ formatTime(c.updated_at) }}</span></div>

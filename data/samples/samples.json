@@ -7,7 +7,9 @@
     "case": "a",
     "garment_id": "A",
     "title": "样衣 A · 正面全貌",
-    "hint": "先核对本案卷绑定样衣 A（内领标 SH-101-A）；基础款衬衫平铺正面，请观察是否有列明异常。"
+    "hint": "先核对本案卷绑定样衣 A（内领标 SH-101-A）；基础款衬衫平铺正面，请观察是否有列明异常。",
+    "sha256": "5c47181004a6e16be1f53e652049c681c534acf7699fc13aa1dbc1c9871b00fe",
+    "size_bytes": 701157
   },
   {
     "id": "a-back",
@@ -17,7 +19,9 @@
     "case": "a",
     "garment_id": "A",
     "title": "样衣 A · 背面全貌",
-    "hint": "与 A 正面配对的背面，内领标 SH-101-A，可见后育克。"
+    "hint": "与 A 正面配对的背面，内领标 SH-101-A，可见后育克。",
+    "sha256": "784d5d027d3b8020fbae989fe45d486274d28cadb29f4de9f9ec93201b24b9c9",
+    "size_bytes": 689406
   },
   {
     "id": "b-front",
@@ -27,7 +31,9 @@
     "case": "b",
     "garment_id": "B",
     "title": "样衣 B · 正面全貌",
-    "hint": "内领标 SH-101-B。前胸有可见深色污渍。先补证，不急着下结论。"
+    "hint": "内领标 SH-101-B。前胸有可见深色污渍。先补证，不急着下结论。",
+    "sha256": "b191a76be6a8bfc2dd29658def4c8641567eaf704dd8a4c3e2f43630b9eb869d",
+    "size_bytes": 706720
   },
   {
     "id": "b-back",
@@ -37,7 +43,9 @@
     "case": "b",
     "garment_id": "B",
     "title": "样衣 B · 背面全貌",
-    "hint": "与 B 正面配对的背面，内领标 SH-101-B，用于完成同件取证。"
+    "hint": "与 B 正面配对的背面，内领标 SH-101-B，用于完成同件取证。",
+    "sha256": "adffe21ea6407fdb504858b27023f6304868f3aec39f36cc4bfd80c7fc1c2f03",
+    "size_bytes": 688819
   },
   {
     "id": "t-back",
@@ -47,7 +55,9 @@
     "case": "t",
     "garment_id": "T",
     "title": "样衣 T · 背面全貌",
-    "hint": "内领标 SH-101-T。后片下摆附近有一处较淡的小印迹；需补一张正面。"
+    "hint": "内领标 SH-101-T。后片下摆附近有一处较淡的小印迹；需补一张正面。",
+    "sha256": "7bb8883643c6bdf7d63ff92af8f99a7fe4da2738d5856219eeab674da753f28d",
+    "size_bytes": 689701
   },
   {
     "id": "t-front",
@@ -57,7 +67,9 @@
     "case": "t",
     "garment_id": "T",
     "title": "样衣 T · 正面全貌",
-    "hint": "与 T 背面配对的正面图，表面未见明显异常。"
+    "hint": "与 T 背面配对的正面图，表面未见明显异常。",
+    "sha256": "ebc2bdf526414f085730fab6f54d93fa7f6d091a210c6a6b6c8f938940e6f733",
+    "size_bytes": 701860
   },
   {
     "id": "c-front",
@@ -67,7 +79,9 @@
     "case": "c",
     "garment_id": "C",
     "title": "样衣 C · 正面全貌",
-    "hint": "内领标 SH-101-C 在背面；正面左袖口外露可见浮线；补背面后应用规则观察。"
+    "hint": "内领标 SH-101-C 在背面；正面左袖口外露可见浮线；补背面后应用规则观察。",
+    "sha256": "c4ce5cc816f79314d8d4d0281eca6fd7419493b1580669ca6c42153293f7f1ed",
+    "size_bytes": 702431
   },
   {
     "id": "c-back",
@@ -77,7 +91,9 @@
     "case": "c",
     "garment_id": "C",
     "title": "样衣 C · 背面全貌",
-    "hint": "与 C 正面配对的背面，内领标 SH-101-C，用于完成取证。"
+    "hint": "与 C 正面配对的背面，内领标 SH-101-C，用于完成取证。",
+    "sha256": "64eac86881c27fa3c1db9c9a4ab1bea5fedad354d330313a1aa2ac736458451a",
+    "size_bytes": 690064
   },
   {
     "id": "r-back",
@@ -87,7 +103,9 @@
     "case": "r",
     "garment_id": "R",
     "title": "样衣 R · 背面全貌",
-    "hint": "内领标 SH-101-R。后片左下可见撕裂开口；先取证，再核对建议。"
+    "hint": "内领标 SH-101-R。后片左下可见撕裂开口；先取证，再核对建议。",
+    "sha256": "a2fc12037f353eda814e049596a8b3f21c050e4914ad7b3177f85656b8e30fa4",
+    "size_bytes": 692398
   },
   {
     "id": "r-front",
@@ -97,7 +115,9 @@
     "case": "r",
     "garment_id": "R",
     "title": "样衣 R · 正面全貌",
-    "hint": "与 R 背面配对的正面图。"
+    "hint": "与 R 背面配对的正面图。",
+    "sha256": "1b7abdbfe983ef7a53975b713103af7f90d6874aec474a2df4badfefafe9f9de",
+    "size_bytes": 700468
   },
   {
     "id": "d-front",
@@ -107,7 +127,9 @@
     "case": "d",
     "garment_id": "D",
     "title": "样衣 D · 正面全貌（缺扣）",
-    "hint": "内领标 SH-101-D 在背面。前门襟有一处应有纽扣的位置未见纽扣。"
+    "hint": "内领标 SH-101-D 在背面。前门襟有一处应有纽扣的位置未见纽扣。",
+    "sha256": "2fc643cc70dab208e789a4e0f3ef283ac4e7ee637550218735c7de9c3d0ac7cc",
+    "size_bytes": 698303
   },
   {
     "id": "d-back",
@@ -117,7 +139,9 @@
     "case": "d",
     "garment_id": "D",
     "title": "样衣 D · 背面全貌",
-    "hint": "与 D 正面配对的背面图，内领标 SH-101-D。"
+    "hint": "与 D 正面配对的背面图，内领标 SH-101-D。",
+    "sha256": "5351bf61a4e191063ed444a0da065fe9ed980a8eeb45934f2eef8b13cd9ec8b1",
+    "size_bytes": 689334
   },
   {
     "id": "x-blur-front",
@@ -127,7 +151,9 @@
     "case": "x",
     "garment_id": "X",
     "title": "质量示例 · 正面失焦",
-    "hint": "内领标 SH-101-X 在背面。明显失焦的教学照片，不应计入有效或作为缺陷判定依据。"
+    "hint": "内领标 SH-101-X 在背面。明显失焦的教学照片，不应计入有效或作为缺陷判定依据。",
+    "sha256": "d1b8ce8ea43e4546a5d22d5b76b706521471500ddfd245158fd2b98364aa861f",
+    "size_bytes": 147029
   },
   {
     "id": "x-back",
@@ -137,6 +163,8 @@
     "case": "x",
     "garment_id": "X",
     "title": "样衣 X · 背面全貌",
-    "hint": "内领标 SH-101-X。背面清楚，但正面仍需清晰重拍。"
+    "hint": "内领标 SH-101-X。背面清楚，但正面仍需清晰重拍。",
+    "sha256": "c52d131048140ba4896209bef5442ab4d9439ba6c7d8d35c00d453aaa8e6c85a",
+    "size_bytes": 689109
   }
 ]

@@ -16,6 +16,7 @@ import type {
 } from './models'
 import { STATUS_LABELS, STATUS_TONE } from './models'
 import { DECISION_ORDER, adviceTone, fileProblem, formatTime } from './ui'
+import { parseGarmentEntry, samplesForGarment } from './garment'
 
 const route = useRoute()
 const router = useRouter()
@@ -52,9 +53,19 @@ const rejectedForActiveView = computed(() => current.value?.evidence.filter(e =>
 const viewLabel = (id: ViewId) => current.value?.views?.find(v => v.id === id)?.label ?? (id === 'front' ? '正面全貌' : '背面全貌')
 const isValidView = (id: string) => Boolean(viewsWithClear.value[id as ViewId])
 
-const frontSamples = computed(() => samples.value.filter(s => s.view === 'front'))
-const backSamples = computed(() => samples.value.filter(s => s.view === 'back'))
-const currentSamples = computed(() => (view.value === 'front' ? frontSamples.value : backSamples.value))
+// ----- same-garment binding: one case is one physical garment -----
+const garmentEntry = ref('')
+const garmentEntryError = ref('')
+function validateGarmentEntry(): string {
+  const { gid, error } = parseGarmentEntry(garmentEntry.value)
+  garmentEntryError.value = error
+  return gid
+}
+const boundGarment = computed(() => current.value?.garment_id ?? '')
+/** Teaching samples shown in the capture panel: only those of the bound garment and current view. */
+const currentSamples = computed(() => samplesForGarment(samples.value, boundGarment.value, view.value))
+const hasTeachSamplesFor = (viewId: ViewId) => samplesForGarment(samples.value, boundGarment.value, viewId).length > 0
+const otherSamplesCount = computed(() => samples.value.filter(s => s.garment_id !== boundGarment.value).length)
 
 function revokePreview() { if (pendingPreview.value.startsWith('blob:')) URL.revokeObjectURL(pendingPreview.value) }
 function resetPending() {
@@ -114,7 +125,8 @@ async function capture() {
   busy.value = true
   busyMessage.value = '视觉模型正在观察照片，请稍候…'
   try {
-    const result = await submitEvidence(current.value.id, view.value, note.value.trim(), pendingFile.value, pendingFile.value.name)
+    // Re-read the bound garment from the case itself: the declaration must describe this case's physical garment.
+    const result = await submitEvidence(current.value.id, view.value, note.value.trim(), pendingFile.value, pendingFile.value.name, current.value.garment_id)
     current.value = result.case
     note.value = ''
     resetPending()
@@ -214,7 +226,9 @@ async function startCase() {
   busy.value = true
   busyMessage.value = '正在受理新案卷…'
   try {
-    const created = await createCase()
+    const gid = validateGarmentEntry()
+    if (!gid) return
+    const created = await createCase(gid)
     suppressLoadFor = router.resolve({ name: 'case', params: { id: created.id } }).fullPath
     current.value = created
     view.value = 'front'
@@ -252,6 +266,8 @@ const toneLabel = computed(() => ({
   release: '规则建议 · 尚待人工确认',
 } as const)[advice.value?.advice || 'awaiting_evidence'])
 
+function onGarmentInput() { garmentEntryError.value = '' }
+
 function printReport() { window.print() }
 </script>
 
@@ -278,15 +294,22 @@ function printReport() { window.print() }
       <section class="hero">
         <div>
           <span class="eyebrow">缝制完成 → 外观质检 · 教学演示</span>
-          <h1 class="display">先取证，后建议。<br /><em>最终处置由人签认。</em></h1>
-          <p class="lede">织见质检是一个成衣外观检查助手：它用照片看懂可见异常，按公开的本地规则给出取证与处置建议，再由质检员核对实物、确认出单。不猜看不到的地方，也不替你决定。</p>
-          <div class="hero-cta">
-            <button class="btn primary large" type="button" :disabled="busy" @click="startCase">
-              <LoaderCircle v-if="busy" :size="17" class="spin" /><Plus v-else :size="17" />{{ busy ? busyMessage : '新建检验案卷' }}
-            </button>
-            <RouterLink class="btn ghost large" to="/cases"><FileCheck2 :size="16" />查看已有案卷与处置单</RouterLink>
+          <h1 class="display">一件案卷，<br /><em>只认一件样衣。</em></h1>
+          <p class="lede">织见质检是一个成衣外观检查助手：先锁定这件样衣内领标上的件号，再收取它的正面与背面照片；视觉模型只报可见事实，本地规则给出取证与处置建议，最后由质检员核对实物、确认出单。不把另一件样衣的照片拼进这份案卷，也不替你决定。</p>
+          <div class="garment-entry">
+            <label class="field-label" for="garment-entry"><span>这件样衣的件号</span><small>看内领标 SH-101-<b>件号</b> 的末位字母</small></label>
+            <div class="garment-entry-row">
+              <span class="garment-prefix mono">SH-101-</span>
+              <input id="garment-entry" v-model="garmentEntry" class="input garment-input mono" type="text" maxlength="1" autocomplete="off" spellcheck="false" placeholder="A" aria-describedby="garment-entry-hint" :disabled="busy" @input="onGarmentInput" @keyup.enter="startCase" />
+              <button class="btn primary large" type="button" :disabled="busy" @click="startCase">
+                <LoaderCircle v-if="busy" :size="17" class="spin" /><Plus v-else :size="17" />{{ busy ? busyMessage : '按这件样衣新建检验案卷' }}
+              </button>
+              <RouterLink class="btn ghost large" to="/cases"><FileCheck2 :size="16" />已有案卷</RouterLink>
+            </div>
+            <div v-if="garmentEntryError" class="notice error" role="alert" style="margin-top:10px"><AlertTriangle :size="15" /><span>{{ garmentEntryError }}</span></div>
+            <p id="garment-entry-hint" class="capture-hint" style="margin-top:9px">件号是单件身份，不是款号 SH-101，也不是批次 2026-W47。教学样图为每件样衣印了内领标；例如输入 <b>A</b> 后，案卷只会提供样衣 A 的正、背面。质检员须核对实物，系统不能仅凭照片证明是哪一件。</p>
           </div>
-          <p class="hero-note">本次演示对象：{{ meta?.order.name }}（{{ meta?.order.style_no }}）· 批次：{{ meta?.order.batch }}</p>
+          <p class="hero-note">本次演示对象：{{ meta?.order.name }}（{{ meta?.order.style_no }}）· 批次：{{ meta?.order.batch }} · 同款多件，件号区分单件</p>
         </div>
         <aside class="hero-art" aria-label="流程概览">
           <div class="hero-art-title"><ScanLine :size="14" />一次检验要经过四步</div>
@@ -303,8 +326,9 @@ function printReport() { window.print() }
         <div class="panel panel-pad">
           <div class="panel-head"><span class="panel-no">01</span><div><h2>这一版怎样理解和帮你</h2><p>边界写在系统里，也写在规则页上</p></div></div>
           <ul class="principle-list">
-            <li><ShieldCheck :size="17" /><span><b>先补齐，再下建议。</b>正面全貌与背面全貌各至少一张清晰有效照片后，规则才形成返工、降级或放行的建议；清晰照片已有的视角不重复采集。</span></li>
-            <li><ImagePlus :size="17" /><span><b>质量不足的照片留痕但不算证据。</b>模糊、未拍全或无法辨认的照片保留在案卷中，不计入有效视角，也不参与缺陷判定。</span></li>
+            <li><ShieldCheck :size="17" /><span><b>一个案卷只装同一件样衣。</b>新建案卷时绑定件号；每次提交都要声明照片所属件号，与案卷不一致（或历史案卷未绑定）会在调用模型、写入照片之前被拒绝。同款不等于同件，款号相同也不能混用正背面。</span></li>
+            <li><ShieldCheck :size="17" /><span><b>先补齐，再下建议。</b>同一件样衣的正面全貌与背面全貌各至少一张清晰有效照片后，规则才形成返工、降级或放行的建议；清晰照片已有的视角不重复采集。</span></li>
+            <li><ImagePlus :size="17" /><span><b>质量不足的照片留痕但不算证据。</b>模糊、未拍全或无法辨认的照片保留在案卷中，不计入有效视角，也不参与缺陷判定；它仍需声明为本案卷所绑定的这件样衣。</span></li>
             <li><CircleHelp :size="17" /><span><b>看不清或归不了类就停。</b>出现“其他可见异常”或无法确认污渍程度与位置时，转人工现场复核；本工作台不确认出单。</span></li>
             <li><UserRound :size="17" /><span><b>建议不等于决定。</b>你采取建议或改判都必须填写核对情况或处置理由；降级即使采纳建议，也须写明批准依据或接收用途。</span></li>
           </ul>
@@ -339,6 +363,7 @@ function printReport() { window.print() }
         </header>
         <div class="report-meta">
           <div><small>案卷编号</small><b class="mono">{{ current.case_no }}</b></div>
+          <div><small>绑定单件（内领标件号）</small><b class="mono">{{ current.garment_code || '未绑定 / 历史案卷' }}</b></div>
           <div><small>演示订单 / 款号</small><b>{{ current.order.id }} · {{ current.order.style_no }}</b></div>
           <div><small>检验批次</small><b>{{ current.order.batch }}</b></div>
           <div><small>归档时间</small><b>{{ formatTime(current.confirmation?.confirmed_at || current.updated_at) }}</b></div>
@@ -358,6 +383,7 @@ function printReport() { window.print() }
               <div class="disposition-side">
                 <p><b>AI 规则建议</b>{{ current.advice.label }}<template v-if="current.advice.rule_ids.length"> · 命中 {{ current.advice.rule_ids.join('、') }}</template></p>
                 <p><b>建议说明</b>{{ current.advice.summary }}</p>
+                <p v-if="current.ruleset?.id === 'ZJ-QC-01'"><b>同件校验</b>{{ current.advice.identity_message || '本处置单归档时使用的规则版本未包含同件校验。' }}</p>
               </div>
             </div>
             <div class="handoff-grid">
@@ -384,7 +410,7 @@ function printReport() { window.print() }
                   <span class="chip tiny" :class="e.quality === 'clear' ? 'success' : 'danger'">{{ e.quality_label || e.quality }}</span>
                 </button>
                 <div class="re-body">
-                  <div class="re-title"><b>{{ e.view_label || e.view }}</b><time>{{ formatTime(e.created_at) }}</time></div>
+                  <div class="re-title"><b>{{ e.view_label || e.view }}</b><span v-if="e.garment_id" class="chip tiny outline mono">{{ e.garment_id === 'legacy-unbound' ? '历史未绑定件号' : `件号 ${e.garment_code || e.garment_id}` }}</span><time>{{ formatTime(e.created_at) }}</time></div>
                   <p>{{ e.summary }}</p>
                   <ul v-if="e.defects.length" class="defect-list">
                     <li v-for="(d, i) in e.defects" :key="i"><span class="dtag">{{ d.type_label }}</span> · {{ d.severity_label }} · {{ d.zone_label }}<br />{{ d.description }}</li>
@@ -438,6 +464,7 @@ function printReport() { window.print() }
             <div class="eyebrow">检验工作台 · 教学约定款</div>
             <h1><span class="mono">{{ current.case_no }}</span><span class="chip" :class="STATUS_TONE[current.status]">{{ current.status_label }}</span></h1>
             <div class="meta-line">
+              <span class="bound-tag" :class="{ legacy: current.garment_id === 'legacy-unbound' }"><ShieldCheck :size="13" /><template v-if="current.garment_id === 'legacy-unbound'">历史案卷 · 未绑定单件</template><template v-else>本卷只收 <b class="mono">{{ current.garment_code }}</b> 这一件</template></span>
               <span><FileText :size="13" />{{ current.order.id }} / {{ current.order.style_no }} · {{ current.garment.label }}</span>
               <span><Clock3 :size="13" />受理于 {{ formatTime(current.created_at) }}</span>
               <span><ShieldCheck :size="13" />{{ current.ruleset.label }} · {{ current.ruleset.source }}</span>
@@ -451,7 +478,7 @@ function printReport() { window.print() }
 
         <div class="banner" :class="current.status === 'manual_review' ? 'warn' : 'info'">
           <component :is="current.status === 'awaiting_confirmation' ? BadgeCheck : current.status === 'manual_review' ? UserRound : ScanLine" :size="17" />
-          <span><strong>{{ STATUS_LABELS[current.status] }}：</strong>{{ current.status === 'awaiting_confirmation' ? '规则已给出建议，请质检员核对实物后确认；建议不是正式处置，当前尚未生成处置单。' : current.status === 'manual_review' ? '当前案卷需由人工现场复核，按企业正式流程处理；本工作台不可以确认出单或继续取证。' : '先取证，后给建议。正面与背面各有一张清晰有效照片后，规则才形成处置建议。' }}</span>
+          <span><strong>{{ STATUS_LABELS[current.status] }}：</strong><template v-if="current.status === 'manual_review' && current.advice.identity_ok === false">{{ current.advice.identity_message || '同件取证校验未通过。' }}本工作台不确认出单、不继续取证；请核对实物内领标，重新按正确件号开卷，或按企业正式流程转人工复核。</template><template v-else-if="current.status === 'awaiting_confirmation'">规则已给出建议，请质检员核对实物后确认；建议仅是建议，当前尚未生成处置单。</template><template v-else-if="current.status === 'manual_review'">当前案卷需由人工现场复核，按企业正式流程处理；本工作台不可以确认出单或继续取证。</template><template v-else>先取证，后给建议。同一件样衣的正面与背面各有一张清晰有效照片后，规则才形成处置建议。</template></span>
         </div>
 
         <div class="workbench">
@@ -466,6 +493,7 @@ function printReport() { window.print() }
               </div>
 
               <template v-if="canCapture">
+                <div class="bound-caption"><ShieldCheck :size="14" /><span>本品案卷绑定单件 <b class="mono">{{ current.garment_code }}</b>（<span class="mono">{{ current.garment_id }}</span>）——所传正面、背面照片都必须是这同一件样衣；提交时会带上这个件号供后端核对。</span></div>
                 <div class="view-tabs" role="tablist" aria-label="取证视角">
                   <button v-for="v in current.views" :key="v.id" type="button" role="tab" :aria-selected="view === v.id" class="view-tab" :class="{ active: view === v.id }" @click="view = v.id as ViewId">
                     <span class="vt-no">{{ current.views.findIndex(x => x.id === v.id) + 1 }}</span>
@@ -507,14 +535,15 @@ function printReport() { window.print() }
                     </div>
 
                     <div class="sample-picker">
-                      <div class="sample-picker-head"><b><Sparkles :size="13" style="display:inline;vertical-align:-2px" /> 或用教学样图快速体验</b><span>示意图 · 可选 {{ viewLabel(view) }}</span></div>
-                      <div class="sample-grid">
+                      <div class="sample-picker-head"><b><Sparkles :size="13" style="display:inline;vertical-align:-2px" /> 或选用本案卷这件样衣的教学示意图</b><span>仅 {{ current.garment_code }} · {{ viewLabel(view) }}</span></div>
+                      <div v-if="currentSamples.length" class="sample-grid">
                         <button v-for="s in currentSamples" :key="s.id" type="button" class="sample-card" :class="{ selected: sampleChoice[view] === s.id }" :title="s.title + ' · ' + s.hint" :disabled="busy" @click="pickSample(s)">
                           <img :src="sampleImageUrl(s.id)" :alt="s.title" loading="lazy" />
                           <span class="sample-copy"><b>{{ s.title }}</b><small>点击载入预览</small></span>
                         </button>
                       </div>
-                      <p class="capture-hint" style="margin-top:8px">样图为自制教学示意图，不是真实成衣照片；载入后仍需点击“提交照片取证”，由视觉模型实际观察。</p>
+                      <div v-else class="notice warn" style="margin-top:4px"><AlertTriangle :size="15" /><span>教学样图中没有 <b class="mono">{{ current.garment_code }}</b> 的{{ hasTeachSamplesFor(view) ? '这一视角（' + viewLabel(view) + '）' : viewLabel(view) }}示意图。请上传这件样衣的{{ viewLabel(view) }}照片，或改用 A–X 中已有成对样图的件号重开一个案卷；不要用其他件号的样图代替。</span></div>
+                      <p class="capture-hint" style="margin-top:8px">仅列出与本案卷绑定件号一致的教学示意图（件号印在图内领标上），其他 {{ otherSamplesCount }} 张属于别的件，不在此处提供。样图为自制教学示意图，不是真实成衣照片；载入后仍需点击“提交照片取证”，由视觉模型实际观察。用自己手机拍摄时，请确认照片里就是内领标为 {{ current.garment_code }} 的这一件。</p>
                     </div>
 
                     <div class="note-field">
@@ -541,7 +570,7 @@ function printReport() { window.print() }
             <section class="panel panel-pad">
               <div class="panel-head">
                 <span class="panel-no">02</span>
-                <div><h2>本案卷证据</h2><p>模型可见事实与照片留痕；清晰证据计入规则，质量不足仅留痕</p></div>
+                <div><h2>本案卷证据</h2><p>每一张都必须属于 <b class="mono">{{ current.garment_code || '本件' }}</b>；模型只报可见事实，清晰证据计入规则，质量不足仅留痕</p></div>
                 <span class="spacer"></span>
                 <span class="chip tiny outline">有效 {{ Object.keys(viewsWithClear).length }} / 2</span>
               </div>
@@ -578,6 +607,8 @@ function printReport() { window.print() }
                       <Check v-if="isValidView(v.id)" :size="12" /><Clock3 v-else :size="12" />{{ v.label }} · {{ isValidView(v.id) ? '已有效' : '待清晰取证' }}
                     </span>
                   </div>
+                  <p v-if="advice.identity_ok === false" class="identity-line bad"><AlertTriangle :size="13" /><span>{{ advice.identity_message }}</span></p>
+                  <p v-else-if="advice.identity_ok === true" class="identity-line good"><ShieldCheck :size="13" /><span>{{ advice.identity_message || '已留存照片均声明为本案卷绑定的同一件样衣。' }}</span></p>
                 </div>
 
                 <div class="advice-block">
@@ -648,8 +679,14 @@ function printReport() { window.print() }
               <div v-else-if="current.status === 'manual_review'" class="advice-block">
                 <div class="manual-review">
                   <h3><UserRound :size="18" />转人工现场复核 · 本工作台不出单</h3>
-                  <p>本案卷出现了超出照片规则可安全建议的情况（例如其他可见异常，或污渍程度 / 区域无法确认）。请不要在这里猜测处置结论。</p>
-                  <p>由现场质量人员复核实物后，按企业正式流程处理。本案卷和已提交照片会完整保留；当前工作台不提供“确认出单”按钮。</p>
+                  <template v-if="current.advice.identity_ok === false">
+                    <p><b>同件校验未通过：</b>{{ current.advice.identity_message || '案卷与照片的件号不一致或缺失。' }}</p>
+                    <p>规则没有对这份证据给出返工、降级或放行建议。请核对实物内领标后，用正确件号重新新建案卷、提交同一件样衣的正背面；历史案卷不会被自动补写件号，也不会在这里被确认出单。</p>
+                  </template>
+                  <template v-else>
+                    <p>本案卷出现了超出照片规则可安全建议的情况（例如其他可见异常，或污渍程度 / 区域无法确认）。请不要在这里猜测处置结论。</p>
+                    <p>由现场质量人员复核实物后，按企业正式流程处理。本案卷和已提交照片会完整保留；当前工作台不提供“确认出单”按钮。</p>
+                  </template>
                 </div>
               </div>
               <div v-else-if="current.status === 'collecting'" class="advice-block">

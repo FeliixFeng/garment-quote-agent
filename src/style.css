@@ -467,3 +467,21 @@ h1.display em { font-style: normal; color: var(--green); }
 .lightbox-card figcaption b { display: block; font-size: 13.5px; color: #2d4034; font-weight: 650; }
 .lightbox-close { position: absolute; top: 10px; right: 10px; z-index: 2; width: 32px; height: 32px; border-radius: 50%; border: 0; background: #ffffffec; color: #34483a; display: grid; place-items: center; box-shadow: 0 2px 8px #00000030; }
 .lightbox-close:hover { background: #fff; }
+
+/* ----- same-garment binding (one case = one physical garment) ----- */
+.garment-entry { margin-top: 20px; max-width: 560px; }
+.garment-entry .field-label small b { font-weight: 650; color: #5e6f60; }
+.garment-entry-row { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; }
+.garment-prefix { font-size: 13px; color: #7a8579; background: #f1f2ea; border: 1px solid #e0e3d6; border-radius: 8px; padding: 0 10px; height: 44px; display: inline-flex; align-items: center; }
+.garment-input { width: 56px; height: 44px; flex: none; text-align: center; font-size: 21px; font-weight: 650; padding: 0; }
+.bound-tag { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 7px; background: #eef4ec; border: 1px solid #cfdfcf; color: #2f5a3b; font-weight: 600; }
+.bound-tag b { font-weight: 700; }
+.bound-tag.legacy { background: #fbf4e7; border-color: #f0e0c4; color: #7f5a1f; }
+.bound-caption { display: flex; gap: 8px; align-items: flex-start; padding: 9px 11px; margin-bottom: 12px; border-radius: 8px; background: #f3f6f0; border: 1px solid #dde6d8; color: #465646; font-size: 12.5px; line-height: 1.75; }
+.bound-caption svg { flex: none; margin-top: 3px; }
+.bound-caption b { font-weight: 700; }
+.identity-line { display: flex; gap: 6px; align-items: flex-start; margin: 9px 0 0; font-size: 12px; line-height: 1.7; }
+.identity-line svg { flex: none; margin-top: 3px; }
+.identity-line.good { color: #33603f; }
+.identity-line.bad { color: #8f3f2c; }
+.re-title .chip { margin-right: 4px; }
