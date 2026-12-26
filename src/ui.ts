@@ -1,4 +1,4 @@
-import type { AdviceId, CaseStatus, DecisionId } from './models'
+import type { AdviceId, DecisionId } from './models'
 
 export function formatTime(iso: string | null | undefined, withDate = true): string {
   if (!iso) return '—'
@@ -31,20 +31,7 @@ export const QUALITY_TONE: Record<string, 'success' | 'danger'> = {
   clear: 'success', blurry: 'danger', partial: 'danger', unclear: 'danger',
 }
 
-export const STATUS_DESCRIPTIONS: Record<CaseStatus, string> = {
-  collecting: '等待正、背面清晰有效照片。先取证，后建议。',
-  manual_review: '超出照片规则可安全建议范围，转人工现场复核；本工作台不出单。',
-  awaiting_confirmation: '已有处置建议，等待质检员核对实物后确认。建议不等于正式处置。',
-  archived: '人工已确认并归档；处置单只读，不再接受照片或改判。',
-}
-
 export const DECISION_ORDER: DecisionId[] = ['release', 'rework', 'downgrade']
-
-export function decisionHint(id: DecisionId, recommended: AdviceId): string {
-  if (id === 'downgrade') return '仅在质量 / 业务明确批准可接收后采用；须写明批准依据或接收用途。'
-  if (id !== recommended) return '与处置建议不同：须写明改判的核对依据。'
-  return '采用当前处置建议，仍须填写核对情况或处置理由。'
-}
 
 export function fileProblem(file: File | null): string | null {
   if (!file) return null
