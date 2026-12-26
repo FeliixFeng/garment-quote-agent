@@ -5,7 +5,7 @@
 ## 1. 当前状态与材料
 
 - 仓库：WSL `/home/solar/code/project/garment-quote-agent`（Windows 下 `\\wsl.localhost\Ubuntu\home\solar\code\project\garment-quote-agent`）；`main` 跟踪公开仓库 [FeliixFeng/garment-quote-agent](https://github.com/FeliixFeng/garment-quote-agent)。
-- 核验时 HEAD 为 `671f14a`（单件绑定，领先 `origin/main` 2 个提交）；**2026-12-26 的同件身份修复、文档与验收记录尚未提交/推送**，以实际 `git status` / `git log` 为准。不把旧提交或未提交工作区写成已上线版本。
+- 提交历史：`1e4eb03` 迁移前设计契约 → `9bb9c2a` 迁移为成衣外观质检工作台 → `671f14a` 单件绑定 → `f070ae7` 清理旧咨询残留 → `93c1b3b` 教学样图哈希闸与测试 → `4fc7cee` 文档对齐与验收记录；上述提交均已推送到 `origin/main`，本句随后的一次文档提交只更新交付状态。以实际 `git status` / `git log` 与 `git rev-parse HEAD origin/main` 为准。
 - 可运行交付：FastAPI + LangGraph 后端、Vue 3/Vite 前端、SQLite 持久化；当前本地 uvicorn 在 `0.0.0.0:8765` 提供服务，隔离验收用 `127.0.0.1:8767`，两者独立。
 - 文档地图：[README](../README.md)（问题、流程、操作、上下游、API）· [设计契约](INSPECTION-DESIGN.md)（v1.0 原文 + 2026-12-26 实施对照）· [真实模型冒烟](ACCEPTANCE-2026-12-26.md) · [界面验收](UI-VERIFICATION-2026-12-26.md) · [同件身份修复记录](FIX-VERIFICATION-2026-12-26.md)。2026-12-24 三份消费顾问验收/修复/界面文档为历史。
 
@@ -44,7 +44,7 @@ observe_photo → apply_rules → retrieve_rule_cards
 - 业务唯一规则来源 `data/qc_rules.json`：演示订单、观察词表、`ZJ-QC-01 v1.0` 规则、14 张同源教学规则卡（Embedding 入 SQLite `knowledge` 表，仅解释建议）。`data/samples/` 为 `tools/generate_sample_photos.py` 生成的 14 张合成教学 PNG 与清单（含每图 `sha256`/`size_bytes`/`garment_id`/`view`）。旧 `data/knowledge.json`、`data/products.json` 与消费咨询测试夹具已随迁移清理。
 - 实时答案默认 `data/runtime/inspection.db`、证据目录 `data/runtime/evidence/`（`INSPECTION_DATABASE_PATH` / `INSPECTION_EVIDENCE_DIR`，见 `.env.example`）；被忽略，不入库。旧消费者库 `data/runtime/app.db` 不读取、不改写、不导入，留作迁移前存档。照片只通过受控接口读取。
 - `.env`（真实密钥等）不读不提交、不放入文档。模型名、地址可由环境变量覆盖；当前示例默认火山方舟 OpenAI 兼容 `deepseek-v4.1-flash-1214`，Embedding 为 Ollama `qwen3-embedding:0.6b`（1024 维，实测）。Embedding 不可用只在正式建议的解释区标注“规则知识检索暂不可用”，不影响规则建议。
-- 当前常驻服务由隔离前会话以 `.venv/bin/python -m uvicorn garment_quote_agent.main:app --app-dir src --host 0.0.0.0 --port 8765` 启动，环境 `DATABASE_PATH=data/runtime/inspection.db`。**改了后端/构建产物后需重启该进程**；不要停止或清空 `data/runtime/app.db`，不要把隔离验收的临时库当成用户库。示例重启（在仓库根目录，保留用户库 env 与日志）：
+- 当前常驻服务 PID 53600（2026-12-26 10:04 用新代码与构建产物重启，此前为 PID 44859），以 `.venv/bin/python -m uvicorn garment_quote_agent.main:app --app-dir src --host 0.0.0.0 --port 8765` 启动，环境 `DATABASE_PATH=data/runtime/inspection.db`，日志 `data/runtime/server-2026-12-26.log`。实测 `/`、`/cases`、`/rules` 均 200，首页引用新构建 `index-C7LyJkcB.js`，`/api/health` 的 chat 与 embedding 均 reachable。PID 仅作核验时的记录，后续以 `ps`/端口为准。**改了后端/构建产物后需重启该进程**；不要停止或清空 `data/runtime/app.db`，不要把隔离验收的临时库当成用户库。示例重启（在仓库根目录，保留用户库 env 与日志）：
 
 ```bash
 # 仅示例：先核对 ps/端口与当前工作，再替换 <old_pid>；不要杀错隔离验收服务
